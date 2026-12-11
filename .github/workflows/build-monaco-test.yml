@@ -10,8 +10,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -24,7 +24,7 @@ jobs:
           tar -tzf "$RUNNER_TEMP/node-red-contrib-ts-1.2.7.tgz" | tee /tmp/package-files
           grep -Fx package/dist/typescript.js /tmp/package-files
           grep -Fx package/dist/typescript.html /tmp/package-files
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: node-red-contrib-ts-1.2.7-monaco-fix
           path: ${{ runner.temp }}/node-red-contrib-ts-1.2.7.tgz

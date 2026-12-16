@@ -60,6 +60,7 @@
     <input type="hidden" id="node-input-initialize">
     <input type="hidden" id="node-input-updated">
     <input type="hidden" id="node-input-declare">
+    <input type="hidden" id="node-input-compilerOverrides">
 
     <div class="form-row">
         <label for="node-input-name"><i class="fa fa-tag"></i> <span data-i18n="node-red:common.label.name"></span></label>
@@ -93,6 +94,16 @@
                 <label for="node-input-strictMode"><i class="fa fa-check-square-o"></i> TypeScript</label>
                 <input type="checkbox" id="node-input-strictMode" style="display:inline-block; width:auto; vertical-align:top;">
                 <label for="node-input-strictMode" style="width:70%;" title="Enable TypeScript strict editor diagnostics for this node">Strict Mode (editor type checking)</label>
+            </div>
+
+            <div class="form-row">
+                <details>
+                    <summary style="cursor:pointer;">Compiler options (advanced)</summary>
+                    <div style="max-height:230px; overflow-y:auto; padding: 4px 8px;">
+                        <div id="ts-compiler-overrides"></div>
+                    </div>
+                    <button type="button" class="red-ui-button red-ui-button-small" id="ts-compiler-reset">Reset overrides</button>
+                </details>
             </div>
 
             <div class="form-row node-input-libs-row hide node-text-editor-row" style="position:relative; margin-top: 10px;">

@@ -68,6 +68,61 @@ function throwRequired(msg: string) {
 }
 
 const customDelarePath = 'file:///custom-declare.d.ts'
+// Monaco compiler defaults are shared by all TypeScript models.
+let previousTsCompilerOptions: any = null;
+
+function applyTsCompilerOptions() {
+    const monaco = window.monaco;
+    const tsLanguage = monaco?.typescript ?? monaco?.languages?.typescript;
+    const tsConfig = tsLanguage?.typescriptDefaults;
+    if (!tsConfig || !window.currentNodeInstance) return;
+
+    const strictMode = $("#node-input-strictMode").prop("checked") === true;
+    const currentOptions = tsConfig.getCompilerOptions();
+    if (previousTsCompilerOptions === null) {
+        previousTsCompilerOptions = { ...currentOptions };
+    }
+    const options = {
+    // Monaco exposes only a subset of the TypeScript compiler enums.
+    target: tsLanguage.ScriptTarget?.ES2022 ?? 9, // ES2022
+    module: tsLanguage.ModuleKind?.NodeNext ?? 199, // NodeNext
+    moduleResolution: tsLanguage.ModuleResolutionKind?.NodeNext ?? 99, // NodeNext
+    types: ["node"],
+    allowJs: true,
+    // Node-RED initially creates extensionless inmemory:// models.
+    allowNonTsExtensions: true,
+    lib: ["ES2022", "ES2022.String", "ES2022.Array", "ES2022.Object"],
+    skipLibCheck: true,
+    esModuleInterop: true,
+    allowSyntheticDefaultImports: true,
+    strict: strictMode,
+    // Preserve legacy permissive settings only when Strict Mode is disabled.
+    ...(strictMode ? {} : {
+        noImplicitAny: false,
+        strictNullChecks: false,
+        suppressImplicitAnyIndexErrors: true,
+        strictPropertyInitialization: false,
+        noImplicitThis: false,
+    }),
+    noImplicitReturns: false,
+};
+    if (JSON.stringify(currentOptions) !== JSON.stringify(options)) {
+        tsConfig.setCompilerOptions(options);
+    }
+}
+
+function restoreTsCompilerOptions(owner: any) {
+    if (window.currentNodeInstance !== owner) return;
+    window.currentNodeInstance = undefined;
+    const previous = previousTsCompilerOptions;
+    previousTsCompilerOptions = null;
+    const monaco = window.monaco;
+    const tsLanguage = monaco?.typescript ?? monaco?.languages?.typescript;
+    if (previous !== null && tsLanguage?.typescriptDefaults) {
+        tsLanguage.typescriptDefaults.setCompilerOptions(previous);
+    }
+}
+
 function configMonaco(editor: any, customDeclare: any, nodeLibs?: any[]) {
     const monaco = window.monaco || throwRequired("monaco");
     const tsLanguage = (monaco.typescript ?? monaco.languages?.typescript) || throwRequired("tsLanguage");
@@ -145,29 +200,10 @@ declare const env: {
             ],
         });
 
-        tsConfig.setCompilerOptions({
-            // Monaco exposes only a subset of the TypeScript compiler enums.
-            target: tsLanguage.ScriptTarget?.ES2022 ?? 9, // ES2022
-            module: tsLanguage.ModuleKind?.NodeNext ?? 199, // NodeNext
-            moduleResolution: tsLanguage.ModuleResolutionKind?.NodeNext ?? 99, // NodeNext
-            types: ["node"],
-            allowJs: true,
-            // Node-RED initially creates extensionless inmemory:// models.
-            allowNonTsExtensions: true,
-            lib: ["ES2022", "ES2022.String", "ES2022.Array", "ES2022.Object"],
-            skipLibCheck: true,
-            esModuleInterop: true,
-            allowSyntheticDefaultImports: true,
-            noImplicitAny: false,
-            strict: false,
-            strictNullChecks: false,
-            suppressImplicitAnyIndexErrors: true,
-            strictPropertyInitialization: false,
-            noImplicitReturns: false,
-            noImplicitThis: false,
-        });
         window.tsConfigured = true;
     }
+
+    applyTsCompilerOptions();
 
     // Configure individual editor model
     const tsModel = tsEditor.getModel();
@@ -206,7 +242,9 @@ declare const env: {
 }
 
 function onTsEditorReady(editor: any) {
+    if (!window.currentNodeInstance) return;
     if (editor.type === "monaco") {
+        if (!editor.getModel()) return;
 
         // Get current declarations from the node instance
         let customDeclare = null;
@@ -272,9 +310,10 @@ function configTsEditor(options: any, that: any) {
 
 function setEditor(editor: any) {
     if (editor.type === "monaco") {
-        // Fallback to setTimeout since onready callback isn't being triggered
+        // Ignore delayed callbacks from an editor session that has already closed.
+        const owner = window.currentNodeInstance;
         setTimeout(() => {
-            onTsEditorReady(editor);
+            if (owner && window.currentNodeInstance === owner) onTsEditorReady(editor);
         }, 100);
     } else {
         console.warn("[TS] setEditor unknown editor type:", editor.type);
@@ -571,6 +610,7 @@ RED.nodes.registerType("typescript", {
         outputs: { value: 1 },
         timeout: { value: RED.settings.functionTimeout || 0 },
         useVm: { value: false },
+        strictMode: { value: false },
         updated: { value: 0 },
         declare: { value: "" },
         noerr: {
@@ -630,6 +670,8 @@ RED.nodes.registerType("typescript", {
     oneditprepare: function (this: any) {
         var that = this;
         window.currentNodeInstance = this;
+        $("#node-input-strictMode").prop("checked", this.strictMode === true);
+        $("#node-input-strictMode").on("change", applyTsCompilerOptions);
 
         var tabs = RED.tabs.create({
             id: "func-tabs",
@@ -987,6 +1029,7 @@ RED.nodes.registerType("typescript", {
         $("#node-input-noerr").val(noerr);
         this.noerr = noerr;
         node.libs = getLibsList();
+        restoreTsCompilerOptions(node);
     },
     oneditcancel: function (this: any) {
         var node = this;
@@ -1002,6 +1045,7 @@ RED.nodes.registerType("typescript", {
 
         node.declareEditor.destroy();
         delete node.declareEditor;
+        restoreTsCompilerOptions(node);
     },
     oneditresize: function (this: any, size: any) {
         var rows = $("#dialog-form>div:not(.node-text-editor-row)");

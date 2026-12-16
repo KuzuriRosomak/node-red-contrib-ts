@@ -71,6 +71,95 @@ const customDelarePath = 'file:///custom-declare.d.ts'
 // Monaco compiler defaults are shared by all TypeScript models.
 let previousTsCompilerOptions: any = null;
 
+const strictCompilerKeys = [
+    "noImplicitAny", "strictNullChecks", "strictPropertyInitialization",
+    "noImplicitThis", "strictFunctionTypes", "strictBindCallApply",
+    "useUnknownInCatchVariables", "strictBuiltinIteratorReturn", "alwaysStrict",
+];
+const additionalCompilerKeys = [
+    "noImplicitReturns", "noUncheckedIndexedAccess", "exactOptionalPropertyTypes",
+    "noUnusedLocals", "noUnusedParameters", "noFallthroughCasesInSwitch",
+    "noImplicitOverride",
+];
+const compilerOverrideKeys = [...strictCompilerKeys, ...additionalCompilerKeys];
+
+function normalizeCompilerOverrides(raw: any): Record<string, boolean> {
+    let source: any = raw;
+    if (typeof raw === "string") {
+        try { source = JSON.parse(raw); } catch { source = {}; }
+    }
+    const result: Record<string, boolean> = {};
+    if (!source || typeof source !== "object" || Array.isArray(source)) return result;
+    for (const key of compilerOverrideKeys) {
+        if (typeof source[key] === "boolean") result[key] = source[key];
+    }
+    return result;
+}
+
+function readCompilerOverrides(): Record<string, boolean> {
+    return normalizeCompilerOverrides($("#node-input-compilerOverrides").val());
+}
+
+function effectiveCompilerRule(key: string, strict: boolean, overrides: Record<string, boolean>): boolean {
+    return overrides[key] ?? (strictCompilerKeys.includes(key) && strict);
+}
+
+function refreshCompilerOverrideControls() {
+    const strict = $("#node-input-strictMode").prop("checked") === true;
+    const overrides = readCompilerOverrides();
+    const nullChecks = effectiveCompilerRule("strictNullChecks", strict, overrides);
+    for (const key of compilerOverrideKeys) {
+        const select = $("#ts-compiler-option-" + key);
+        const inherited = strictCompilerKeys.includes(key) && strict;
+        select.find("option[value='inherit']").text("Inherit (" + (inherited ? "ON" : "OFF") + ")");
+        select.val(overrides[key] === undefined ? "inherit" : String(overrides[key]));
+        const blocked = !nullChecks && (key === "strictPropertyInitialization" || key === "exactOptionalPropertyTypes");
+        select.prop("disabled", blocked);
+        select.attr("title", blocked ? "Requires strictNullChecks; the effective rule is OFF." : "");
+        $("#ts-compiler-note-" + key).text(blocked ? "Requires strictNullChecks (effective OFF)" : "");
+    }
+}
+
+function prepareCompilerOverrides(owner: any) {
+    const hidden = $("#node-input-compilerOverrides");
+    hidden.val(JSON.stringify(normalizeCompilerOverrides(owner.compilerOverrides)));
+    const container = $("#ts-compiler-overrides").empty();
+    for (const group of [
+        { title: "Strict Mode rules", keys: strictCompilerKeys },
+        { title: "Additional rules", keys: additionalCompilerKeys },
+    ]) {
+        $("<div>").css({ fontWeight: "bold", margin: "8px 0" }).text(group.title).appendTo(container);
+        for (const key of group.keys) {
+            const row = $("<div>").css({ display: "flex", alignItems: "center", gap: "8px", marginBottom: "5px", flexWrap: "wrap" }).appendTo(container);
+            $("<label>").attr("for", "ts-compiler-option-" + key).css({ flex: "1 1 200px", margin: 0 }).text(key).appendTo(row);
+            const select = $("<select>").attr("id", "ts-compiler-option-" + key).css({ width: "145px", margin: 0 }).appendTo(row);
+            for (const option of [{value:"inherit",label:"Inherit"}, {value:"true",label:"Enabled"}, {value:"false",label:"Disabled"}]) {
+                $("<option>").val(option.value).text(option.label).appendTo(select);
+            }
+            $("<small>").attr("id", "ts-compiler-note-" + key).css({ flex: "1 1 100%" }).appendTo(row);
+            select.on("change", function () {
+                const overrides = readCompilerOverrides();
+                const value = select.val();
+                if (value === "inherit") delete overrides[key];
+                else if (value === "true" || value === "false") overrides[key] = value === "true";
+                hidden.val(JSON.stringify(normalizeCompilerOverrides(overrides)));
+                refreshCompilerOverrideControls();
+                applyTsCompilerOptions();
+            });
+        }
+    }
+    $("#ts-compiler-reset").on("click", function () {
+        hidden.val("{}");
+        refreshCompilerOverrideControls();
+        applyTsCompilerOptions();
+    });
+    $("#node-input-strictMode").on("change", function () {
+        refreshCompilerOverrideControls();
+        applyTsCompilerOptions();
+    });
+    refreshCompilerOverrideControls();
+}
+
 function applyTsCompilerOptions() {
     const monaco = window.monaco;
     const tsLanguage = monaco?.typescript ?? monaco?.languages?.typescript;
@@ -78,34 +167,41 @@ function applyTsCompilerOptions() {
     if (!tsConfig || !window.currentNodeInstance) return;
 
     const strictMode = $("#node-input-strictMode").prop("checked") === true;
+    const overrides = readCompilerOverrides();
+    const nullChecks = effectiveCompilerRule("strictNullChecks", strictMode, overrides);
+    const implicitAny = effectiveCompilerRule("noImplicitAny", strictMode, overrides);
     const currentOptions = tsConfig.getCompilerOptions();
     if (previousTsCompilerOptions === null) {
         previousTsCompilerOptions = { ...currentOptions };
     }
     const options = {
-    // Monaco exposes only a subset of the TypeScript compiler enums.
-    target: tsLanguage.ScriptTarget?.ES2022 ?? 9, // ES2022
-    module: tsLanguage.ModuleKind?.NodeNext ?? 199, // NodeNext
-    moduleResolution: tsLanguage.ModuleResolutionKind?.NodeNext ?? 99, // NodeNext
-    types: ["node"],
-    allowJs: true,
-    // Node-RED initially creates extensionless inmemory:// models.
-    allowNonTsExtensions: true,
-    lib: ["ES2022", "ES2022.String", "ES2022.Array", "ES2022.Object"],
-    skipLibCheck: true,
-    esModuleInterop: true,
-    allowSyntheticDefaultImports: true,
-    strict: strictMode,
-    // Preserve legacy permissive settings only when Strict Mode is disabled.
-    ...(strictMode ? {} : {
-        noImplicitAny: false,
-        strictNullChecks: false,
-        suppressImplicitAnyIndexErrors: true,
-        strictPropertyInitialization: false,
-        noImplicitThis: false,
-    }),
-    noImplicitReturns: false,
-};
+        target: tsLanguage.ScriptTarget?.ES2022 ?? 9,
+        module: tsLanguage.ModuleKind?.NodeNext ?? 199,
+        moduleResolution: tsLanguage.ModuleResolutionKind?.NodeNext ?? 99,
+        types: ["node"],
+        allowJs: true,
+        allowNonTsExtensions: true,
+        lib: ["ES2022", "ES2022.String", "ES2022.Array", "ES2022.Object"],
+        skipLibCheck: true,
+        esModuleInterop: true,
+        allowSyntheticDefaultImports: true,
+        strict: strictMode,
+        ...(strictMode ? {} : {
+            noImplicitAny: false,
+            strictNullChecks: false,
+            strictPropertyInitialization: false,
+            noImplicitThis: false,
+        }),
+        ...(!strictMode && !implicitAny ? { suppressImplicitAnyIndexErrors: true } : {}),
+        noImplicitReturns: false,
+        ...overrides,
+        // Both options require strictNullChecks. Preserve the stored choice,
+        // but do not pass an invalid combination to the compiler.
+        ...(!nullChecks ? {
+            strictPropertyInitialization: false,
+            exactOptionalPropertyTypes: false,
+        } : {}),
+    };
     if (JSON.stringify(currentOptions) !== JSON.stringify(options)) {
         tsConfig.setCompilerOptions(options);
     }
@@ -611,6 +707,7 @@ RED.nodes.registerType("typescript", {
         timeout: { value: RED.settings.functionTimeout || 0 },
         useVm: { value: false },
         strictMode: { value: false },
+        compilerOverrides: { value: "{}" },
         updated: { value: 0 },
         declare: { value: "" },
         noerr: {
@@ -671,7 +768,7 @@ RED.nodes.registerType("typescript", {
         var that = this;
         window.currentNodeInstance = this;
         $("#node-input-strictMode").prop("checked", this.strictMode === true);
-        $("#node-input-strictMode").on("change", applyTsCompilerOptions);
+        prepareCompilerOverrides(this);
 
         var tabs = RED.tabs.create({
             id: "func-tabs",

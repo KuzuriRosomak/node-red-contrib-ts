@@ -89,6 +89,12 @@
                 <label for="node-input-useVm" style="width:70%;" title="Use VM instead of Function constructor (slower but more secure)">Use VM mode (slower but more secure)</label>
             </div>
 
+            <div class="form-row">
+                <label for="node-input-strictMode"><i class="fa fa-check-square-o"></i> TypeScript</label>
+                <input type="checkbox" id="node-input-strictMode" style="display:inline-block; width:auto; vertical-align:top;">
+                <label for="node-input-strictMode" style="width:70%;" title="Enable TypeScript strict editor diagnostics for this node">Strict Mode (editor type checking)</label>
+            </div>
+
             <div class="form-row node-input-libs-row hide node-text-editor-row" style="position:relative; margin-top: 10px;">
                 <label for="node-input-declare" style="width: 200px;"><i class="fa fa-code"></i> Type Declarations</label>
                 <div style="height: 70px; min-height:70px;" class="node-text-editor" id="node-input-declare-editor"></div>

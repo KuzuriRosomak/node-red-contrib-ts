@@ -6,6 +6,12 @@ const os = require("node:os");
 const register = require("../dist/typescript.js");
 
 function fixture(t) {
+    const previousNodePath = process.env.NODE_PATH;
+    delete process.env.NODE_PATH;
+    t.after(() => {
+        if (previousNodePath === undefined) delete process.env.NODE_PATH;
+        else process.env.NODE_PATH = previousNodePath;
+    });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nr-types-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const settings = { userDir: dir, functionExternalModules: true };
@@ -23,8 +29,8 @@ function fixture(t) {
         fs.writeFileSync(absolute, content);
         return absolute;
     }
-    function pkg(name, manifest, files) {
-        const root = "node_modules/" + name + "/";
+    function pkg(name, manifest, files, modulesDir = "node_modules") {
+        const root = modulesDir + "/" + name + "/";
         write(root + "package.json", JSON.stringify({ name, version: "1.0.0", ...manifest }));
         for (const [file, text] of Object.entries(files)) write(root + file, text);
     }
@@ -135,4 +141,78 @@ test("oversized files produce a bounded, generic error", t => {
     const result = f.request(["large"]);
     assert.equal(result.status, 422);
     assert.ok(!JSON.stringify(result.body).includes(f.dir));
+});
+
+test("projects configured NODE_PATH roots, local packages and separate DefinitelyTyped declarations", t => {
+    const f = fixture(t);
+    const extra = "opt/node_modules";
+    const second = "data/node_modules";
+    process.env.NODE_PATH = [path.join(f.dir, extra), path.join(f.dir, second)].join(path.delimiter);
+    f.pkg("lodash", { main: "lodash.js" }, { "lodash.js": "module.exports = {};" });
+    f.pkg("lodash", { types: "index.d.ts" }, {
+        "index.d.ts": 'export declare const WRONG: "duplicate";'
+    }, extra);
+    f.pkg("@types/lodash", { types: "index.d.ts" }, {
+        "index.d.ts": 'export = lodash; declare const lodash: { chunk<T>(values: T[], size: number): T[][] };'
+    }, extra);
+    f.pkg("@scope/signals", {
+        types: "dist/index.d.ts",
+        exports: { ".": { types: "./dist/index.d.ts", require: "./dist/index.js" } }
+    }, {
+        "dist/index.d.ts": 'import type { Helper } from "helper"; export declare function signal<T>(value: T): Helper<T>;',
+        "dist/index.js": 'throw new Error("DO NOT EXECUTE");'
+    }, extra);
+    f.pkg("helper", { types: "index.d.ts" }, {
+        "index.d.ts": "export interface Helper<T> { value: T; }"
+    }, second);
+    const result = f.request(["lodash", "@scope/signals"]);
+    assert.equal(result.status, 200);
+    assert.ok(result.body.modules.every(m => m.status === "loaded"));
+    const files = result.body.files;
+    assert.ok(files["node_modules/@types/lodash/index.d.ts"]);
+    assert.ok(files["node_modules/@scope/signals/dist/index.d.ts"]);
+    assert.ok(files["node_modules/helper/index.d.ts"]);
+    assert.equal(JSON.parse(files["node_modules/lodash/package.json"]).main, "lodash.js");
+    assert.ok(!files["node_modules/lodash/index.d.ts"]);
+    assert.ok(!JSON.stringify(files).includes("WRONG"));
+    assert.ok(!JSON.stringify(files).includes(f.dir));
+});
+
+test("rechecks package precedence on cache hit when a local installation appears", t => {
+    const f = fixture(t);
+    const extra = "opt/node_modules";
+    process.env.NODE_PATH = path.join(f.dir, extra);
+    f.pkg("shadowed", { types: "index.d.ts" }, {
+        "index.d.ts": "export declare const x: string;"
+    }, extra);
+    const key = "node_modules/shadowed/index.d.ts";
+    assert.match(f.request(["shadowed"]).body.files[key], /string/);
+    f.pkg("shadowed", { types: "index.d.ts" }, {
+        "index.d.ts": "export declare const x: number;"
+    });
+    assert.match(f.request(["shadowed"]).body.files[key], /number/);
+});
+
+test("does not read outside configured roots or follow cross-root symlinks", t => {
+    const f = fixture(t);
+    const extra = "opt/node_modules";
+    process.env.NODE_PATH = path.join(f.dir, extra);
+    f.pkg("allowed", { types: "index.d.ts" }, {
+        "index.d.ts": "export declare const x: number;"
+    }, extra);
+    f.pkg("private", { types: "index.d.ts" }, {
+        "index.d.ts": 'export declare const secret: "TOP_SECRET";'
+    }, "unconfigured/node_modules");
+    f.pkg("linked", { types: "index.d.ts" }, {}, extra);
+    fs.symlinkSync(path.join(f.dir, "unconfigured/node_modules/private/index.d.ts"),
+        path.join(f.dir, extra, "linked/index.d.ts"));
+    fs.symlinkSync(path.join(f.dir, extra, "allowed"),
+        path.join(f.dir, "node_modules/cross-root"), "dir");
+    const result = f.request(["allowed", "private", "linked", "cross-root"]);
+    assert.equal(result.status, 200);
+    assert.equal(result.body.modules.find(m => m.module === "allowed").status, "loaded");
+    for (const name of ["private", "linked", "cross-root"]) {
+        assert.equal(result.body.modules.find(m => m.module === name).status, "unavailable");
+    }
+    assert.ok(!JSON.stringify(result.body.files).includes("TOP_SECRET"));
 });

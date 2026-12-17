@@ -14,7 +14,37 @@ const MAX_CACHE_ENTRIES = 4;
 type ModuleStatus = { module: string; status: "loaded" | "builtin" | "unavailable"; version?: string };
 type Bundle = { files: Record<string, string>; modules: ModuleStatus[]; typescriptVersion: string };
 type Stamp = { mtime: number; size: number; real: string };
-type CacheEntry = { expires: number; bundle: Bundle; stamps: Map<string, Stamp> };
+type ModuleRoot = { path: string; real: string };
+type CacheEntry = { expires: number; bundle: Bundle; stamps: Map<string, Stamp>; directories: Map<string, string | undefined> };
+
+function directoryIdentity(directory: string): string | undefined {
+    try {
+        const real = fs.realpathSync(directory);
+        return fs.statSync(real).isDirectory() ? real : undefined;
+    } catch { return undefined; }
+}
+
+function moduleRoots(userDir: string): ModuleRoot[] {
+    const base = path.resolve(userDir);
+    const local = path.join(base, "node_modules");
+    const configured = (process.env.NODE_PATH ?? "").split(path.delimiter)
+        .filter(directory => path.isAbsolute(directory))
+        .map(directory => path.resolve(directory));
+    const paths = [...new Set([local, ...configured])];
+    if (paths.length > 16) throw new Error("Too many module roots");
+    const roots: ModuleRoot[] = [];
+    for (const directory of paths) {
+        const real = directoryIdentity(directory);
+        if (!real) continue;
+        if (directory === local && !isWithin(fs.realpathSync(base), real)) {
+            throw new Error("Unsupported module root");
+        }
+        // Never expose an entire filesystem, even if NODE_PATH points there.
+        if (real === path.parse(real).root) throw new Error("Unsupported module root");
+        if (!roots.some(root => root.real === real)) roots.push({ path: directory, real });
+    }
+    return roots;
+}
 
 function isWithin(parent: string, candidate: string): boolean {
     const relative = path.relative(parent, candidate);
@@ -69,12 +99,16 @@ function safeManifest(content: string): string {
     return JSON.stringify(output);
 }
 
-function collect(userDir: string, modules: string[]): { bundle: Bundle; stamps: Map<string, Stamp> } {
+function collect(userDir: string, modules: string[], moduleRoots: ModuleRoot[]): {
+    bundle: Bundle; stamps: Map<string, Stamp>; directories: Map<string, string | undefined>
+} {
     const base = path.resolve(userDir);
+    // A single logical node_modules tree, with package-level precedence.
+    // Never combine files from two installations of the same top-level package.
     const root = path.join(base, "node_modules");
-    const realRoot = fs.realpathSync(root);
-    // Do not allow the configured node_modules root itself to escape userDir.
-    if (!isWithin(fs.realpathSync(base), realRoot)) throw new Error("Unsupported module root");
+    const directories = new Map<string, string | undefined>();
+    const selected = new Map<string, ModuleRoot | undefined>();
+    const physicalPaths = new Map<string, string>();
     const files: Record<string, string> = Object.create(null);
     const stamps = new Map<string, Stamp>();
     const reads = new Map<string, string | undefined>();
@@ -90,16 +124,46 @@ function collect(userDir: string, modules: string[]): { bundle: Bundle; stamps: 
         }
     }
 
+    function probeDirectory(directory: string): string | undefined {
+        checkBudget();
+        if (!directories.has(directory)) directories.set(directory, directoryIdentity(directory));
+        return directories.get(directory);
+    }
+
+    function selectPackage(name: string): ModuleRoot | undefined {
+        if (selected.has(name)) return selected.get(name);
+        let choice: ModuleRoot | undefined;
+        for (const candidate of moduleRoots) {
+            if (probeDirectory(path.join(candidate.path, name))) {
+                choice = candidate;
+                break;
+            }
+        }
+        selected.set(name, choice);
+        return choice;
+    }
+
     function safePath(file: string): string | undefined {
         checkBudget();
         const absolute = path.resolve(file);
         if (!isWithin(root, absolute)) return undefined;
         if (safePaths.has(absolute)) return safePaths.get(absolute);
+        const relative = path.relative(root, absolute);
+        const name = packageName(relative.split(path.sep).join("/"));
         let real: string | undefined;
-        try {
-            const candidate = fs.realpathSync(absolute);
-            if (isWithin(realRoot, candidate)) real = candidate;
-        } catch { /* Missing path. */ }
+        if (isModuleName(name) && !name.includes(":")) {
+            const choice = selectPackage(name);
+            if (choice) {
+                const physical = path.join(choice.path, relative);
+                try {
+                    const candidate = fs.realpathSync(physical);
+                    if (isWithin(choice.real, candidate)) {
+                        real = candidate;
+                        physicalPaths.set(absolute, physical);
+                    }
+                } catch { /* Missing path. */ }
+            }
+        }
         safePaths.set(absolute, real);
         return real;
     }
@@ -118,6 +182,14 @@ function collect(userDir: string, modules: string[]): { bundle: Bundle; stamps: 
     function directoryExists(directory: string): boolean {
         const absolute = path.resolve(directory);
         if (isWithin(absolute, root)) return true;
+        if (!isWithin(root, absolute)) return false;
+        const relative = path.relative(root, absolute);
+        if (/^@[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(relative)) {
+            return moduleRoots.some(candidate => {
+                const real = probeDirectory(path.join(candidate.path, relative));
+                return real !== undefined && isWithin(candidate.real, real);
+            });
+        }
         const real = safePath(absolute);
         if (!real) return false;
         try { return fs.statSync(real).isDirectory(); } catch { return false; }
@@ -142,7 +214,9 @@ function collect(userDir: string, modules: string[]): { bundle: Bundle; stamps: 
         if (bytes > MAX_BYTES) throw new Error("Declaration size limit exceeded");
         reads.set(absolute, content);
         files[relative] = output;
-        stamps.set(absolute, { mtime: stat.mtimeMs, size: stat.size, real });
+        const physical = physicalPaths.get(absolute);
+        if (physical === undefined) throw new Error("Missing physical path");
+        stamps.set(physical, { mtime: stat.mtimeMs, size: stat.size, real });
         return content;
     }
 
@@ -203,9 +277,9 @@ function collect(userDir: string, modules: string[]): { bundle: Bundle; stamps: 
     }
     // Manifests from unresolved lookups alone are not useful to the editor.
     if (!roots.size) {
-        return { bundle: { files: {}, modules: statuses, typescriptVersion: ts.version }, stamps };
+        return { bundle: { files: {}, modules: statuses, typescriptVersion: ts.version }, stamps, directories };
     }
-    return { bundle: { files, modules: statuses, typescriptVersion: ts.version }, stamps };
+    return { bundle: { files, modules: statuses, typescriptVersion: ts.version }, stamps, directories };
 }
 
 export function registerModuleTypes(RED: any): void {
@@ -240,7 +314,8 @@ export function registerModuleTypes(RED: any): void {
             try {
                 const userDir = RED.settings.userDir;
                 if (typeof userDir !== "string") throw new Error("No user directory");
-                const key = JSON.stringify([userDir, names]);
+                const roots = names.every(isBuiltin) ? [] : moduleRoots(userDir);
+                const key = JSON.stringify([userDir, names, roots]);
                 const now = Date.now();
                 const hit = cache.get(key);
                 const valid = hit && hit.expires > now && [...hit.stamps].every(([file, stamp]) => {
@@ -249,22 +324,23 @@ export function registerModuleTypes(RED: any): void {
                         return fs.realpathSync(file) === stamp.real && stat.mtimeMs === stamp.mtime && stat.size === stamp.size;
                     } catch { return false; }
                 });
-                if (valid && hit) {
+                if (valid && hit && [...hit.directories].every(([directory, identity]) =>
+                    directoryIdentity(directory) === identity)) {
                     res.json(hit.bundle);
                     return;
                 }
                 cache.delete(key);
                 // Builtins continue to use Node-RED's built-in declarations.
-                const { bundle, stamps } = names.every(isBuiltin)
-                    ? { bundle: { files: {}, modules: names.map(module => ({ module, status: "builtin" as const })), typescriptVersion: ts.version }, stamps: new Map<string, Stamp>() }
-                    : collect(userDir, names);
+                const { bundle, stamps, directories } = names.every(isBuiltin)
+                    ? { bundle: { files: {}, modules: names.map(module => ({ module, status: "builtin" as const })), typescriptVersion: ts.version }, stamps: new Map<string, Stamp>(), directories: new Map<string, string | undefined>() }
+                    : collect(userDir, names, roots);
                 if (bundle.modules.every(module => module.status !== "unavailable")) {
                     while (cache.size >= MAX_CACHE_ENTRIES) {
                         const first = cache.keys().next().value;
                         if (first === undefined) break;
                         cache.delete(first);
                     }
-                    cache.set(key, { bundle, stamps, expires: now + CACHE_TTL_MS });
+                    cache.set(key, { bundle, stamps, directories, expires: now + CACHE_TTL_MS });
                 }
                 res.json(bundle);
             } catch {

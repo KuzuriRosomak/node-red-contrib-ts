@@ -9,6 +9,7 @@ This branch contains cumulative test revisions of node-red-contrib-ts 1.2.7. Rev
 - [Async/await](async-await.md)
 - [Strict Mode](strict-mode.md)
 - [Advanced compiler options](compiler-options.md)
+- [Local npm declaration loading](external-modules.md)
 
 ## Change history
 
@@ -19,6 +20,7 @@ This branch contains cumulative test revisions of node-red-contrib-ts 1.2.7. Rev
 | 5 | Context-specific TS1309 filtering (T16–T17); model disposal investigated in T18. |
 | 6 | Per-node Strict Mode editor setting (T19.1–T19.13). |
 | 7 | Individual compiler-option overrides, dependency controls and reset (T20.1–T20.11). |
+| 8 (development) | Local npm declaration API and editor registration, with automated endpoint tests; manual integration verification pending. |
 
 ## Building and testing
 
@@ -28,10 +30,10 @@ Manual verification has been performed on Node-RED 5.0.9 in Home Assistant. Buil
 
 ## Remaining work
 
-- Revision 8: resolve locally installed npm declaration files and their transitive dependencies in Monaco (BUG-06). The manual proof of concept on Node-RED 5.0.9 and TypeScript 5.9.3 resolved 95 Zod 4.6.7 declaration files, loaded them with package.json in Monaco, and produced all seven expected diagnostics. The temporary probe context was removed. Production API, authorization, filesystem boundaries, caching and lifecycle integration remain to be implemented and tested.
+- Revision 8: resolve locally installed npm declaration files and their transitive dependencies in Monaco (BUG-06). The manual proof of concept on Node-RED 5.0.9 and TypeScript 5.9.3 resolved 95 Zod 4.6.7 declaration files, loaded them with package.json in Monaco, and produced all seven expected diagnostics. The temporary probe context was removed. Initial API, authorization, filesystem boundaries, caching and editor lifecycle integration have been implemented on the feature branch; automated and manual integration verification is pending.
 - Test scoped packages, including `@preact/signals-core`, as external modules; evaluate signals, computed values, effects, and cleanup in future flow services. Do not make this optional application library a mandatory dependency of the node without a separate design decision.
 - Evaluate a separate upgrade to the latest compatible stable TypeScript release. Verify runtime Node.js requirements, Monaco's embedded TypeScript version, npm declaration compatibility and typescript-eslint support before changing dependencies.
-- Evaluate optional ESLint integration with typescript-eslint as a separate feature: server-side linting of virtual async node bodies, independent per-node enablement and rule severity, recommended/strict presets, separate Monaco markers, debounced requests and stale-result handling. Start with syntax-based rules; add typed linting using a consistent TypeScript program and resolved module declarations. Consider explicit code actions and safe autofix after diagnostics are stable. Keep linting separate from runtime transpilation and make any deployment enforcement opt-in. Check supported Node.js, ESLint and TypeScript versions and add regression tests before release. See https://eslint.org/docs/latest/integrate/nodejs-api and https://typescript-eslint.io/getting-started/typed-linting/.
+- Evaluate optional ESLint integration with typescript-eslint and eslint-plugin-sonarjs as a separate feature. Preserve original rule identifiers and present source, severity and rule ID; support Off, Hint, Information, Warning and Error in the editor presentation layer, with lint-rule severity mapping and independent SonarJS configuration. Consider licensing and duplicate diagnostics. Design: server-side linting of virtual async node bodies, independent per-node enablement and rule severity, recommended/strict presets, separate Monaco markers, debounced requests and stale-result handling. Start with syntax-based rules; add typed linting using a consistent TypeScript program and resolved module declarations. Consider explicit code actions and safe autofix after diagnostics are stable. Keep linting separate from runtime transpilation and make any deployment enforcement opt-in. Check supported Node.js, ESLint and TypeScript versions and add regression tests before release. See https://eslint.org/docs/latest/integrate/nodejs-api and https://typescript-eslint.io/getting-started/typed-linting/.
 - Shared type declarations and shared TypeScript modules.
 - Full semantic validation before deployment, including consistent compiler settings.
 - Automated regression tests and broader version compatibility.

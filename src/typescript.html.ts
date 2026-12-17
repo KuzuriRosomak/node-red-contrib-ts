@@ -71,6 +71,148 @@ const customDelarePath = 'file:///custom-declare.d.ts'
 // Monaco compiler defaults are shared by all TypeScript models.
 let previousTsCompilerOptions: any = null;
 
+type ExtraLibHandle = { content: string; disposable: { dispose(): void } };
+type TypeSession = {
+    owner: any;
+    handles: Map<string, ExtraLibHandle>;
+    npmPaths: Set<string>;
+    key?: string;
+    generation: number;
+    request?: any;
+    timer?: ReturnType<typeof setTimeout>;
+};
+let typeSession: TypeSession | undefined;
+
+function getTsDefaults(): any {
+    const monaco = window.monaco;
+    return (monaco?.typescript ?? monaco?.languages?.typescript)?.typescriptDefaults;
+}
+
+function updateOwnedLib(session: TypeSession, uri: string, content: string): boolean {
+    const defaults = getTsDefaults();
+    if (!defaults || typeSession !== session) return false;
+    const previous = session.handles.get(uri);
+    if (previous?.content === content && defaults.getExtraLibs()[uri]?.content === content) return true;
+    if (previous) {
+        previous.disposable.dispose();
+        session.handles.delete(uri);
+    }
+    // Never replace a library registered by another editor or extension.
+    if (defaults.getExtraLibs()[uri]) return false;
+    session.handles.set(uri, { content, disposable: defaults.addExtraLib(content, uri) });
+    return true;
+}
+
+function disposeOwnedLib(session: TypeSession, uri: string): void {
+    session.handles.get(uri)?.disposable.dispose();
+    session.handles.delete(uri);
+}
+
+function clearNpmTypes(session: TypeSession): void {
+    for (const uri of session.npmPaths) disposeOwnedLib(session, uri);
+    session.npmPaths.clear();
+}
+
+function endTypeSession(owner: any): void {
+    const session = typeSession;
+    if (!session || session.owner !== owner) return;
+    typeSession = undefined;
+    session.generation++;
+    if (session.timer !== undefined) clearTimeout(session.timer);
+    session.request?.abort();
+    for (const uri of session.handles.keys()) disposeOwnedLib(session, uri);
+    session.npmPaths.clear();
+}
+
+function beginTypeSession(owner: any): void {
+    if (typeSession) endTypeSession(typeSession.owner);
+    typeSession = { owner, handles: new Map(), npmPaths: new Set(), generation: 0 };
+}
+
+function typeStatus(message: string): void {
+    $("#node-ts-module-types-status").text(message);
+}
+
+function refreshNpmTypes(libs: any[], force = false): void {
+    const session = typeSession;
+    if (!session || session.owner !== window.currentNodeInstance || !getTsDefaults()) return;
+    const names = RED.settings.functionExternalModules === false ? [] :
+        [...new Set<string>(libs.map(lib => lib.module).filter(name =>
+            typeof name === "string" && name.length <= 200 &&
+            RED.utils.checkModuleAllowed(name, null, installAllowList, installDenyList)))].sort();
+    const key = JSON.stringify(names);
+    if (!force && session.key === key) return;
+    session.key = key;
+    const generation = ++session.generation;
+    session.request?.abort();
+    session.request = undefined;
+    clearNpmTypes(session);
+    if (!names.length) {
+        typeStatus("No configured modules.");
+        return;
+    }
+    typeStatus("Loading local TypeScript declarations...");
+    const request = $.ajax({
+        url: "node-red-contrib-ts/module-types",
+        data: { modules: key },
+        dataType: "json",
+        timeout: 10000
+    });
+    session.request = request;
+    request.done((bundle: any) => {
+        if (typeSession !== session || generation !== session.generation) return;
+        session.request = undefined;
+        if (!bundle || typeof bundle.files !== "object" || !bundle.files || !Array.isArray(bundle.modules)) {
+            typeStatus("Invalid declaration response.");
+            return;
+        }
+        let count = 0;
+        let conflicts = 0;
+        for (const [file, content] of Object.entries(bundle.files)) {
+            if (typeof content !== "string" || !file.startsWith("node_modules/") ||
+                /[%?#\\]/.test(file) || file.split("/").some(part => !part || part === "." || part === "..") ||
+                !(/\.d\.(?:ts|cts|mts)$/.test(file) || file.endsWith("/package.json"))) continue;
+            const uri = "file:///" + file;
+            if (updateOwnedLib(session, uri, content)) {
+                session.npmPaths.add(uri);
+                count++;
+            } else {
+                conflicts++;
+            }
+        }
+        const unavailable = bundle.modules.filter((item: any) => item.status === "unavailable")
+            .map((item: any) => item.module).join(", ");
+        const parts = [count + " local declaration/manifest files loaded."];
+        if (unavailable) parts.push("Types unavailable: " + unavailable + ". Deploy/install the module and refresh.");
+        if (conflicts) parts.push(conflicts + " existing editor libraries kept.");
+        typeStatus(parts.join(" "));
+    }).fail((_xhr: any, status: string) => {
+        if (typeSession !== session || generation !== session.generation || status === "abort") return;
+        session.request = undefined;
+        typeStatus("Local types could not be loaded. Existing Node-RED types remain available. Use Refresh to retry.");
+    });
+}
+
+function scheduleModuleTypes(owner: any): void {
+    const session = typeSession;
+    if (!session || session.owner !== owner) return;
+    if (session.timer !== undefined) clearTimeout(session.timer);
+    session.timer = setTimeout(() => {
+        if (typeSession !== session || window.currentNodeInstance !== owner) return;
+        session.timer = undefined;
+        const libs = getLibsList();
+        const declaration = owner.declareEditor?.getValue() ?? "";
+        const editors = [owner.editor, owner.initEditor, owner.finalizeEditor];
+        // Keep Node-RED's built-in module support; refresh the TS alias and npm graph.
+        owner.editor?.nodered?.refreshModuleLibs(libs);
+        for (const editor of editors) {
+            if (editor?.type === "monaco") configMonaco(editor, declaration, libs);
+        }
+        refreshNpmTypes(libs);
+    }, 250);
+}
+
+
 const strictCompilerKeys = [
     "noImplicitAny", "strictNullChecks", "strictPropertyInitialization",
     "noImplicitThis", "strictFunctionTypes", "strictBindCallApply",
@@ -209,6 +351,7 @@ function applyTsCompilerOptions() {
 
 function restoreTsCompilerOptions(owner: any) {
     if (window.currentNodeInstance !== owner) return;
+    endTypeSession(owner);
     window.currentNodeInstance = undefined;
     const previous = previousTsCompilerOptions;
     previousTsCompilerOptions = null;
@@ -229,9 +372,14 @@ function configMonaco(editor: any, customDeclare: any, nodeLibs?: any[]) {
     // Add ExtraLibs From JS loaded by extraLibs options in RED.editor.createEditor function
     // in node-red-master/packages/node_modules/@node-red/editor-client/src/js/ui/editors/code-editors/monaco.js)
     const extraLibs = jsConfig.getExtraLibs();
+    const session = typeSession;
+    if (!session) return;
     Object.entries(extraLibs).forEach(([uri, lib]: any) => {
-        if (lib && lib.content) {
-            tsConfig.addExtraLib(lib.content, uri);
+        // The native alias declaration is generated asynchronously and can be stale.
+        // Our own aliases below already cover the configured modules.
+        if (uri === "file://types/extraModuleLibs/index.d.ts") return;
+        if (lib && typeof lib.content === "string") {
+            updateOwnedLib(session, uri, lib.content);
         }
     });
 
@@ -239,11 +387,8 @@ function configMonaco(editor: any, customDeclare: any, nodeLibs?: any[]) {
     const generateModuleDeclarations = (libs?: any[]): string => {
         if (!libs || libs.length === 0) return '';
         
-        return libs.map(lib => {
-            const varName = lib.var;
-            const moduleName = lib.module;
-            return `declare const ${varName}: typeof import('${moduleName}');`;
-        }).join('\n');
+        return libs.filter(lib => typeof lib.var === 'string' && /^[$A-Z_a-z][$\w]*$/.test(lib.var) && typeof lib.module === 'string')
+            .map(lib => `declare const ${lib.var}: typeof import(${JSON.stringify(lib.module)});`).join('\n');
     };
 
     // Add Node-RED global types
@@ -277,8 +422,9 @@ declare const env: {
 };
 `;
 
-    tsConfig.addExtraLib(nodeRedTypes, "file:///node-red-types.d.ts");
-    tsConfig.addExtraLib(customDeclare ?? '', customDelarePath);
+    updateOwnedLib(session, "file:///node-red-types.d.ts", nodeRedTypes);
+    updateOwnedLib(session, customDelarePath, customDeclare ?? '');
+    refreshNpmTypes(nodeLibs ?? []);
 
     // Only configure once per session
     if (!window.tsConfigured) {
@@ -378,6 +524,7 @@ function onTsEditorReady(editor: any) {
 }
 
 function configTsEditor(options: any, that: any) {
+    const session = typeSession;
     const tsOptions = {
         ...options,
         mode: "ace/mode/typescript",
@@ -399,7 +546,9 @@ function configTsEditor(options: any, that: any) {
             setInterval: true,
             clearInterval: true,
         },
-        onready: onTsEditorReady,
+        onready: (editor: any) => {
+            if (session && typeSession === session) onTsEditorReady(editor);
+        },
     };
     return tsOptions;
 }
@@ -407,9 +556,9 @@ function configTsEditor(options: any, that: any) {
 function setEditor(editor: any) {
     if (editor.type === "monaco") {
         // Ignore delayed callbacks from an editor session that has already closed.
-        const owner = window.currentNodeInstance;
+        const session = typeSession;
         setTimeout(() => {
-            if (owner && window.currentNodeInstance === owner) onTsEditorReady(editor);
+            if (session && typeSession === session) onTsEditorReady(editor);
         }, 100);
     } else {
         console.warn("[TS] setEditor unknown editor type:", editor.type);
@@ -635,7 +784,11 @@ function prepareLibraryConfig(node: any) {
                 if (opt.var) {
                     fvar.trigger("change");
                 }
+                fvar.on("change input", () => scheduleModuleTypes(node));
+                fmodule.on("change input", () => scheduleModuleTypes(node));
+                scheduleModuleTypes(node);
             },
+            removeItem: () => scheduleModuleTypes(node),
             removable: true,
         });
 
@@ -672,28 +825,7 @@ function getLibsList() {
 }
 
 function removeExtraLib(filePath: string) {
-    const monaco = window.monaco;
-    if (!monaco) throw new Error("monaco not found");
-
-    const tsLanguage = (monaco.typescript ?? monaco.languages?.typescript) || throwRequired("tsLanguage");
-    const tsConfig = tsLanguage.typescriptDefaults;
-
-    // 1️⃣ 删除 editor model（如果存在）
-    const uri = monaco.Uri.parse(filePath);
-    const model = monaco.editor.getModel(uri);
-    if (model) model.dispose();
-
-    // 2️⃣ 删除 extraLib
-    const currentLibs: Record<string, any> = tsConfig.getExtraLibs();
-    const newLibsArray = Object.entries(currentLibs)
-        .filter(([path]) => path !== filePath)
-        .map(([path, lib]) => ({
-            filePath: path,
-            content: lib.content
-        }));
-
-    // 3️⃣ 覆盖到 tsConfig
-    tsConfig.setExtraLibs(newLibsArray);
+    if (typeSession) disposeOwnedLib(typeSession, filePath);
 }
 
 RED.nodes.registerType("typescript", {
@@ -767,6 +899,7 @@ RED.nodes.registerType("typescript", {
     oneditprepare: function (this: any) {
         var that = this;
         window.currentNodeInstance = this;
+        beginTypeSession(this);
         $("#node-input-strictMode").prop("checked", this.strictMode === true);
         prepareCompilerOverrides(this);
 
@@ -1057,6 +1190,11 @@ RED.nodes.registerType("typescript", {
 
         if (RED.settings.functionExternalModules !== false) {
             prepareLibraryConfig(that);
+            $("#node-ts-module-types-refresh").on("click", (event: any) => {
+                event.preventDefault();
+                refreshNpmTypes(getLibsList(), true);
+            });
+            scheduleModuleTypes(that);
 
             // Add default modules button logic
             $("#node-add-default-modules").on("click", function () {

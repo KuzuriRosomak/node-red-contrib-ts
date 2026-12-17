@@ -28,7 +28,10 @@ Manual verification has been performed on Node-RED 5.0.9 in Home Assistant. Buil
 
 ## Remaining work
 
-- Resolve npm declaration files and transitive dependencies in Monaco, including packages such as Zod.
+- Revision 8: resolve locally installed npm declaration files and their transitive dependencies in Monaco (BUG-06). The manual proof of concept on Node-RED 5.0.9 and TypeScript 5.9.3 resolved 95 Zod 4.6.7 declaration files, loaded them with package.json in Monaco, and produced all seven expected diagnostics. The temporary probe context was removed. Production API, authorization, filesystem boundaries, caching and lifecycle integration remain to be implemented and tested.
+- Test scoped packages, including `@preact/signals-core`, as external modules; evaluate signals, computed values, effects, and cleanup in future flow services. Do not make this optional application library a mandatory dependency of the node without a separate design decision.
+- Evaluate a separate upgrade to the latest compatible stable TypeScript release. Verify runtime Node.js requirements, Monaco's embedded TypeScript version, npm declaration compatibility and typescript-eslint support before changing dependencies.
+- Evaluate optional ESLint integration with typescript-eslint as a separate feature: server-side linting of virtual async node bodies, independent per-node enablement and rule severity, recommended/strict presets, separate Monaco markers, debounced requests and stale-result handling. Start with syntax-based rules; add typed linting using a consistent TypeScript program and resolved module declarations. Consider explicit code actions and safe autofix after diagnostics are stable. Keep linting separate from runtime transpilation and make any deployment enforcement opt-in. Check supported Node.js, ESLint and TypeScript versions and add regression tests before release. See https://eslint.org/docs/latest/integrate/nodejs-api and https://typescript-eslint.io/getting-started/typed-linting/.
 - Shared type declarations and shared TypeScript modules.
 - Full semantic validation before deployment, including consistent compiler settings.
 - Automated regression tests and broader version compatibility.

@@ -204,7 +204,7 @@ function scheduleModuleTypes(owner: any): void {
         const declaration = owner.declareEditor?.getValue() ?? "";
         const editors = [owner.editor, owner.initEditor, owner.finalizeEditor];
         // Keep Node-RED's built-in module support; refresh the TS alias and npm graph.
-        owner.editor?.nodered?.refreshModuleLibs(libs);
+        owner.editor?.nodered?.refreshModuleLibs(nativeModuleLibs(libs));
         for (const editor of editors) {
             if (editor?.type === "monaco") configMonaco(editor, declaration, libs);
         }
@@ -523,10 +523,31 @@ function onTsEditorReady(editor: any) {
     }
 }
 
+// Node-RED 5.0.9's native loader requests types/other/<name>.d.ts for
+// unknown modules. npm packages use our local endpoint instead. Retain the
+// native bundled declarations and normalize node: aliases only for that loader.
+const nativeModuleNames = new Set([
+    "assert", "assert/strict", "async_hooks", "buffer", "buffer.buffer",
+    "child_process", "cluster", "console", "crypto", "dgram", "diagnostics_channel.d",
+    "dns", "dns/promises", "domain", "events", "fs", "fs/promises", "globals",
+    "globals.typedarray", "http", "http2", "https", "module", "net", "os", "path",
+    "perf_hooks", "process", "querystring", "readline", "stream", "stream/consumers",
+    "stream/promises", "stream/web", "string_decoder", "test", "timers",
+    "timers/promises", "tls", "trace_events", "tty", "url", "util", "v8",
+    "vm", "wasi", "worker_threads", "zlib", "node-red", "node-red-util", "node-red-func"
+]);
+
+function nativeModuleLibs(libs: any[] | undefined): any[] {
+    return (libs ?? []).filter(lib => typeof lib.module === "string")
+        .map(lib => ({ ...lib, module: lib.module.replace(/^node:/, "") }))
+        .filter(lib => nativeModuleNames.has(lib.module));
+}
+
 function configTsEditor(options: any, that: any) {
     const session = typeSession;
     const tsOptions = {
         ...options,
+        extraLibs: nativeModuleLibs(options.extraLibs),
         mode: "ace/mode/typescript",
         language: "typescript",
         globals: {
@@ -911,7 +932,7 @@ RED.nodes.registerType("typescript", {
                 let editor = $("#" + tab.id).find(".monaco-editor").first();
                 if (editor.length) {
                     if (that.editor.nodered && that.editor.type == "monaco") {
-                        that.editor.nodered.refreshModuleLibs(getLibsList());
+                        that.editor.nodered.refreshModuleLibs(nativeModuleLibs(getLibsList()));
                         
                         // Also refresh TypeScript configuration for all editors
                         try {
@@ -1126,7 +1147,7 @@ RED.nodes.registerType("typescript", {
                 editor.saveView(
                     `inside function-expandButtonClickHandler ${editor.__stateId}`,
                 );
-                var extraLibs = that.libs || [];
+                var extraLibs = getLibsList();
                 RED.editor.editJavaScript(configTsEditor({
                     value: value,
                     width: "Infinity",

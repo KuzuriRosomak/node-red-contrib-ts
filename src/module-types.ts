@@ -13,7 +13,7 @@ const MAX_CACHE_ENTRIES = 4;
 
 type ModuleStatus = { module: string; status: "loaded" | "builtin" | "unavailable"; version?: string };
 type Bundle = { files: Record<string, string>; modules: ModuleStatus[]; typescriptVersion: string };
-type Stamp = { mtime: number; size: number };
+type Stamp = { mtime: number; size: number; real: string };
 type CacheEntry = { expires: number; bundle: Bundle; stamps: Map<string, Stamp> };
 
 function isWithin(parent: string, candidate: string): boolean {
@@ -111,7 +111,7 @@ function collect(userDir: string, modules: string[]): { bundle: Bundle; stamps: 
     function fileExists(file: string): boolean {
         if (!allowedFile(file)) return false;
         const real = safePath(file);
-        if (!real) return false;
+        if (!real || !allowedFile(real) || isDeclaration(real) !== isDeclaration(file)) return false;
         try { return fs.statSync(real).isFile(); } catch { return false; }
     }
 
@@ -128,7 +128,7 @@ function collect(userDir: string, modules: string[]): { bundle: Bundle; stamps: 
         const absolute = path.resolve(file);
         if (reads.has(absolute)) return reads.get(absolute);
         const real = safePath(absolute);
-        if (!real) return undefined;
+        if (!real || !allowedFile(real) || isDeclaration(real) !== isDeclaration(file)) return undefined;
         const stat = fs.statSync(real);
         if (!stat.isFile()) return undefined;
         if (stat.size > MAX_FILE_BYTES || bytes + stat.size > MAX_BYTES || stamps.size >= MAX_FILES) {
@@ -142,7 +142,7 @@ function collect(userDir: string, modules: string[]): { bundle: Bundle; stamps: 
         if (bytes > MAX_BYTES) throw new Error("Declaration size limit exceeded");
         reads.set(absolute, content);
         files[relative] = output;
-        stamps.set(absolute, { mtime: stat.mtimeMs, size: stat.size });
+        stamps.set(absolute, { mtime: stat.mtimeMs, size: stat.size, real });
         return content;
     }
 
@@ -246,7 +246,7 @@ export function registerModuleTypes(RED: any): void {
                 const valid = hit && hit.expires > now && [...hit.stamps].every(([file, stamp]) => {
                     try {
                         const stat = fs.statSync(file);
-                        return stat.mtimeMs === stamp.mtime && stat.size === stamp.size;
+                        return fs.realpathSync(file) === stamp.real && stat.mtimeMs === stamp.mtime && stat.size === stamp.size;
                     } catch { return false; }
                 });
                 if (valid && hit) {

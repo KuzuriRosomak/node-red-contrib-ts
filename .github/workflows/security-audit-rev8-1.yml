@@ -1,0 +1,88 @@
+name: Security review revision 8.1
+on:
+  push:
+    branches:
+      - ci/security-audit-rev8-1
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Audit locked dependencies without lifecycle scripts
+        run: |
+          npm audit --package-lock-only --json > "$RUNNER_TEMP/audit-all.json" || true
+          npm audit --package-lock-only --omit=dev --json > "$RUNNER_TEMP/audit-prod.json" || true
+          node - <<'JS'
+          const fs = require('node:fs');
+          for (const kind of ['all', 'prod']) {
+            const a = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/audit-' + kind + '.json', 'utf8'));
+            console.log('AUDIT ' + kind + ': ' + JSON.stringify(a.metadata || a.error));
+            if (!a.vulnerabilities) throw Error('Audit report unavailable');
+            for (const [name, v] of Object.entries(a.vulnerabilities)) console.log(JSON.stringify({name,...v}));
+          }
+          JS
+      - name: Download exact blocked artifact and verify provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/"$GITHUB_REPOSITORY"/actions/artifacts/17169924576/zip > "$RUNNER_TEMP/original.zip"
+          echo "a5eec8546503c0e4fd69640e63777ebcf63529dd591ec7b3304a7aa63885144f  $RUNNER_TEMP/original.zip" | sha256sum -c
+          python3 - <<'PY'
+          import os, zipfile, tarfile, pathlib, hashlib, json, io
+          p = pathlib.Path(os.environ["RUNNER_TEMP"])
+          with zipfile.ZipFile(p / "original.zip") as z:
+              assert z.namelist() == ["node-red-contrib-ts-1.2.7.tgz"], z.namelist()
+              data = z.read(z.namelist()[0])
+          print("TGZ SHA256:", hashlib.sha256(data).hexdigest())
+          print("TGZ SHA1:", hashlib.sha1(data).hexdigest())
+          assert hashlib.sha1(data).hexdigest() == "617efdb5e38bf21ca04da22ac876658663e645cb"
+          with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+              for m in t:
+                  n = pathlib.PurePosixPath(m.name)
+                  assert not n.is_absolute() and ".." not in n.parts and n.parts[0] == "package"
+                  assert m.isfile() or m.isdir(), m.name
+                  print("ENTRY", m.name, m.size)
+                  if m.isfile() and m.name not in ("package/dist/typescript.js", "package/dist/typescript.html"):
+                      source = pathlib.Path(*n.parts[1:])
+                      if source.is_file():
+                          assert t.extractfile(m).read() == source.read_bytes(), m.name
+              pkg = json.load(t.extractfile("package/package.json"))
+              print("PACKAGE SCRIPTS:", json.dumps(pkg.get("scripts",{})))
+              assert not any(k in pkg.get("scripts",{}) for k in ("preinstall","install","postinstall","prepare","prepack","postpack","prepublish","prepublishOnly"))
+          (p / "original.tgz").write_bytes(data)
+          PY
+      - name: Independent build comparison
+        run: |
+          npm ci --ignore-scripts --no-audit
+          npm run build
+          python3 - <<'PY'
+          import os, pathlib, tarfile, re
+          with tarfile.open(pathlib.Path(os.environ["RUNNER_TEMP"]) / "original.tgz", "r:gz") as t:
+              for name in ("dist/typescript.js","dist/typescript.html"):
+                  original = t.extractfile("package/" + name).read()
+                  rebuilt = pathlib.Path(name).read_bytes()
+                  def normalize(x):
+                      return re.sub(rb"20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", b"<BUILD_DATE>", x)
+                  same = normalize(original) == normalize(rebuilt)
+                  print("BUILD COMPARISON", name, same)
+                  if not same:
+                      raise SystemExit("Build mismatch beyond date normalization")
+          PY
+      - name: Optional antivirus scan of original archive and unpacked files
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clamav
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam
+          clamscan --version
+          mkdir -p "$RUNNER_TEMP/scan"
+          tar -xzf "$RUNNER_TEMP/original.tgz" -C "$RUNNER_TEMP/scan"
+          clamscan --infected --recursive "$RUNNER_TEMP/original.zip" "$RUNNER_TEMP/original.tgz" "$RUNNER_TEMP/scan"

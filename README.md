@@ -11,6 +11,7 @@ This branch is a development build of node-red-contrib-ts 1.2.7, not a separatel
 - [Async/await](docs/async-await.md)
 - [Strict Mode](docs/strict-mode.md)
 - [Advanced compiler options](docs/compiler-options.md)
+- [Local npm declaration loading](docs/external-modules.md)
 - [Revision history and roadmap](docs/development-revisions.md)
 
 ## Installation
@@ -189,7 +190,7 @@ return msg;
 
 The **Add Defaults** button adds the editor's preset list of modules; it is not necessary to add every preset. The runtime loads configured modules through `RED.import` and uses the module's default export when present, otherwise the loaded module object.
 
-Editor type resolution is separate from loading the module at runtime. The editor generates an ambient declaration such as `declare const crypto: typeof import("crypto");` and uses the extra libraries available to Monaco. It does not guarantee discovery of every npm declaration file or its transitive dependencies. A package can therefore run successfully even when its editor IntelliSense is incomplete. Check Node-RED logs for runtime import errors and Monaco diagnostics for type resolution errors.
+Editor type resolution is separate from loading the module at runtime. The editor generates an ambient declaration such as `declare const crypto: typeof import("crypto");` and uses the extra libraries available to Monaco. This development branch also requests local npm declaration graphs from a bounded administrative endpoint; see [local npm declaration loading](docs/external-modules.md) for supported paths, formats, limits and troubleshooting. It does not guarantee discovery of every npm declaration file or its transitive dependencies. A package can therefore run successfully even when its editor IntelliSense is incomplete. Check Node-RED logs for runtime import errors and Monaco diagnostics for type resolution errors.
 
 #### Type declarations
 

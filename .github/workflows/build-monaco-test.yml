@@ -15,6 +15,10 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Audit locked dependencies
+        run: |
+          npm audit --package-lock-only --audit-level=low
+          npm audit --package-lock-only --omit=dev --audit-level=low
       - run: npm ci
       - run: npm run lint
       - run: npm run build
@@ -25,9 +29,21 @@ jobs:
           tar -tzf "$RUNNER_TEMP/node-red-contrib-ts-1.2.7.tgz" | tee /tmp/package-files
           grep -Fx package/dist/typescript.js /tmp/package-files
           grep -Fx package/dist/typescript.html /tmp/package-files
+          sha256sum "$RUNNER_TEMP/node-red-contrib-ts-1.2.7.tgz"
+      - name: Scan archive and extracted package
+        timeout-minutes: 8
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clamav
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam
+          clamscan --version
+          mkdir -p "$RUNNER_TEMP/scan"
+          tar -xzf "$RUNNER_TEMP/node-red-contrib-ts-1.2.7.tgz" -C "$RUNNER_TEMP/scan"
+          clamscan --infected --recursive "$RUNNER_TEMP/node-red-contrib-ts-1.2.7.tgz" "$RUNNER_TEMP/scan"
       - uses: actions/upload-artifact@v6
         with:
-          name: node-red-contrib-ts-1.2.7-monaco-fix
+          name: node-red-contrib-ts-1.2.7-rev8-2
           path: ${{ runner.temp }}/node-red-contrib-ts-1.2.7.tgz
           if-no-files-found: error
           retention-days: 30

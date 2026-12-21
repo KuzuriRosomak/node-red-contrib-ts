@@ -1,5 +1,6 @@
-import { build } from 'esbuild';
-import { copyFile, cp, readFile, rm, writeFile } from 'node:fs/promises';
+import { build, context } from 'esbuild';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 
 const pkg = JSON.parse(await readFile('./package.json', 'utf8'));
 
@@ -49,7 +50,52 @@ async function buildAll() {
 
 }
 
-buildAll().catch((error) => {
+// Keep the normal package build unchanged. In watch mode, the client JS
+// remains in memory and each successful rebuild refreshes the editor HTML.
+async function watchAll() {
+  await mkdir('dist', { recursive: true });
+  const contexts = [];
+  let stopping = false;
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    await Promise.all(contexts.map(ctx => ctx.dispose()));
+  };
+  try {
+    contexts.push(await context(serverConfig));
+    contexts.push(await context({
+      ...clientConfig,
+      write: false,
+      plugins: [{
+        name: 'node-red-editor-html',
+        setup(builder) {
+          builder.onLoad({ filter: /typescript\.html\.ts$/ }, async args => ({
+            contents: await readFile(args.path, 'utf8'),
+            loader: 'ts',
+            resolveDir: dirname(args.path),
+            watchFiles: [resolve('src/typescript.html'), resolve('src/icons/typescript.svg')],
+            watchDirs: [resolve('src/icons')]
+          }));
+          builder.onEnd(async result => {
+            if (result.errors.length) return;
+            const html = await readFile('src/typescript.html', 'utf8');
+            const js = result.outputFiles[0].text;
+            await writeFile('dist/typescript.html', html.replace('/** INJECT_JS **/', js));
+            await cp('src/icons', 'dist/icons', { recursive: true });
+          });
+        }
+      }]
+    }));
+    await Promise.all(contexts.map(ctx => ctx.watch()));
+    process.once('SIGINT', () => { void stop(); });
+    process.once('SIGTERM', () => { void stop(); });
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+(process.argv.includes('--watch') ? watchAll() : buildAll()).catch((error) => {
   console.error(error);
   process.exit(1);
 });

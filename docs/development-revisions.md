@@ -28,6 +28,7 @@ This branch contains cumulative test revisions of node-red-contrib-ts 1.2.7. Rev
 | 10 (development) | Opt-in syntax-based ESLint, five editor severity levels, independent markers, authenticated diagnostics endpoint and editor lifecycle tests. |
 | 11 (development) | Opt-in type-aware Promise/await lint rules, virtual TypeScript Program in a bounded worker, and severity glyphs. |
 | 12 (development) | Per-node Show ESLint icons preference, default On; toggle presentation without re-linting. |
+| 13 (development) | Five additional optional type-aware ESLint rules, default Off, and explicit strictNullChecks prerequisite. |
 
 ## Building and testing
 
@@ -83,13 +84,20 @@ During some editor openings the total extra-lib count was 125 instead of 124; th
 ## Revision 12 local verification
 
 - `lintShowIcons` is a new boolean editor property defaulting to true, including for existing nodes with no value. Its Setup checkbox is adjacent to Enable ESLint. It affects only ESLint gutter glyphs, never marker ownership, severity, rule selection or runtime. The original glyph margin is respected, and changing the checkbox requires no lint request, even with an in-flight typed result. The layout uses the existing label column and a 44px inter-option gap, wrapping on narrow panels.
-- Build, tsc, 29 automated tests and both npm audits passed locally. No backend, dependency, compiler or runtime changes. Actual spacing and persisted preference need manual Home Assistant verification (T27).
+- Build, tsc, 29 automated tests and both npm audits passed locally. No backend, dependency, compiler or runtime changes. GitHub CI run 51178272448 passed: 29/29 tests, zero known audit vulnerabilities, ClamAV 1.5.5 scanned 40 files with zero detections.
+- Manual Home Assistant T27.1–T27.6 passed on 2026-12-22: checkbox spacing and default On confirmed, icon-only toggling, saved per-node preference, all four ESLint/icon combinations, 6/5/2 → 0/0/0 → 5/5/3 models/ESLint markers/rendered glyphs, and both VM modes return {total:20,path:"/config/inventory",status:"SUCCESS"}. Rendered glyph counts may depend on the visible tab/lines; the first model count differs from the reopened count for an undetermined reason. All three counts were zero on close. No memory/timing conclusion is drawn from these counts.
+
+## Revision 13 local verification
+
+- Five type-aware rules are added to the existing finite allowlist and worker detection. All default Off, including legacy configurations, and Reset restores the previous defaults. No additional dependencies or runtime changes.
+- The effective strictNullChecks compiler option is required by no-unnecessary-condition. If disabled, only this rule is skipped rather than suppressing the entire typed analysis. The endpoint and editor show the prerequisite; the selected severity is retained. The other rules still run. Unsafe access/assignment findings are advisory and may include dynamically typed Node-RED message/context data or unresolved declarations. Prefer validating/narrowing unknown data rather than casting to silence rules.
+- Build, tsc, 34 automated tests, generated editor JavaScript syntax check, archive creation and both npm audits (zero known vulnerabilities) passed locally. The real Zod 4.6.7/Lodash 4.18.1/@types/lodash 4.17.28/Signals 1.15.0/path probe with split local and NODE_PATH roots returned exactly five intended findings, no findings on validated schema/synchronous library operations, and a complete typed status in approximately 2.4 s locally. The test libraries were installed in a temporary directory, not added to this package's dependencies. Home Assistant performance and manual integration are not yet verified (T28).
 
 ## Remaining work
 
 - Evaluate a future TypeScript 7 migration separately, once the new API and tooling ecosystem are compatible.
 - Do not make `@preact/signals-core` a mandatory dependency of the node; evaluate signals, computed values, effects, and cleanup in future flow services.
-- Manually verify revision 12 in Home Assistant: see [ESLint test plan](eslint.md). Future work includes more type-aware rules, additional presets, SonarJS (including licensing and duplicate diagnostics), and explicit safe code actions. Keep deployment enforcement opt-in and separate from transpilation.
+- Manually verify revision 13 in Home Assistant: see [ESLint test plan](eslint.md). Future work includes additional presets, SonarJS (including licensing and duplicate diagnostics), and explicit safe code actions. Keep deployment enforcement opt-in and separate from transpilation.
 - Shared type declarations and shared TypeScript modules.
 - Full semantic validation before deployment, including consistent compiler settings.
 - Automated regression tests and broader version compatibility.

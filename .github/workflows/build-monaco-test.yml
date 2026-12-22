@@ -44,7 +44,7 @@ jobs:
           clamscan --infected --recursive "$RUNNER_TEMP/node-red-contrib-ts-1.2.7.tgz" "$RUNNER_TEMP/scan"
       - uses: actions/upload-artifact@v6
         with:
-          name: node-red-contrib-ts-1.2.7-rev12
+          name: node-red-contrib-ts-1.2.7-rev13
           path: ${{ runner.temp }}/node-red-contrib-ts-1.2.7.tgz
           if-no-files-found: error
           retention-days: 30

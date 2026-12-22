@@ -87,3 +87,42 @@ A per-node **Show ESLint icons** checkbox appears beside **Enable ESLint (editor
 2. With existing diagnostic markers, uncheck Show ESLint icons. Confirm the ESLint markers and diagnostic count remain, while the ESLint gutter glyphs disappear. Recheck; the glyphs should reappear without waiting for a typed worker.
 3. Uncheck and press Done. Reopen, verify the preference persists. Switch nodes and confirm independent settings. Toggle ESLint itself and confirm that Off still controls all lint diagnostics while Show ESLint icons remains a separate preference.
 4. Verify cleanup on Close/Done/Cancel and a normal runtime payload. No new lint rules or dependency changes in this revision.
+
+## Revision 13: expanded type-aware rules
+
+Five more rules appear in **Type-aware rules (optional)**, all Off by default alongside the existing Promise rules. Existing configurations and Reset preserve previous behavior; there is no new runtime dependency.
+
+| Rule | Purpose |
+| --- | --- |
+| `@typescript-eslint/no-misused-promises` | Promise-valued expressions in inappropriate contexts, such as a void-returning callback. |
+| `@typescript-eslint/no-unnecessary-condition` | Conditions that the type information shows are unnecessary. Requires effective `strictNullChecks`. |
+| `@typescript-eslint/no-unnecessary-type-assertion` | Type assertions that do not change the type. |
+| `@typescript-eslint/no-unsafe-member-access` | Property access through `any`. |
+| `@typescript-eslint/no-unsafe-assignment` | Unsafe assignments from `any` (including some generic types). |
+
+When `strictNullChecks` is disabled, only the unnecessary-condition rule is skipped; the editor status explains the prerequisite. Its saved severity is not changed. The rule starts working again when Strict Mode or a compatible explicit override enables strictNullChecks. Dynamic data from `msg.payload`, context stores, and missing library declarations may be treated as `any`; prefer assigning to `unknown` and validating/narrowing data, for example with Zod. These checks are advisory and subject to the virtual Program's type accuracy. No fixes are applied automatically.
+
+### T28 manual test
+
+1. Install Rev13, restart Node-RED, open a Rev12 test node, and check all five new rules default Off. Verify existing saved severities, Show ESLint icons, and module types. Reset must restore the original six syntax defaults and all seven typed rules Off.
+2. Enable strictNullChecks (via Strict Mode or an explicit compiler override). Set the five new rules to Error, Warning, Information, Hint, Error respectively, in the order shown above. Configure the Zod, Lodash, Signals and path aliases used previously. In On Message enter this diagnostic-only code (do not deploy it with the deliberate findings):
+
+   ```ts
+   const schema = zod.object({ quantity: zod.number() });
+   const product = schema.parse({ quantity: 15 });
+   const quantity = signals.signal(lodash.sum([product.quantity, 5])).value;
+   const raw = msg.payload;
+   node.warn(raw.quantity);
+   function registerHandler(callback: () => void): void { callback(); }
+   registerHandler(async () => { await Promise.resolve(1); });
+   if (quantity !== undefined) node.warn(quantity);
+   const reportQuantity = quantity as number;
+   const validated: unknown = msg.payload;
+   msg.payload = { total: reportQuantity, path: pathLib.join("/config", "inventory"), status: "SUCCESS" };
+   return msg;
+   ```
+
+   Expect unsafe assignment on line 4, unsafe member access on 5, misused promise on 7, unnecessary condition on 8, and unnecessary assertion on 9. Validated unknown and typed library expressions should not be flagged by these five rules.
+3. Disable strictNullChecks using compiler overrides while keeping the five rules enabled. Verify only the unnecessary-condition finding disappears and Setup identifies the prerequisite. Re-enable strictNullChecks; the finding should return.
+4. Toggle all five independently; verify current severity glyphs, suppression when Off, all three executable tabs and cleanup on close/reopen. Confirm an independent TypeScript error is still detected with lint Off.
+5. Remove the deliberately unsafe or redundant lines, use `quantity` instead of `reportQuantity`, and run the successful payload with both VM modes. Expected total 20 and path /config/inventory. Keep existing settings or Reset as desired.

@@ -3,7 +3,7 @@ import { Worker } from "node:worker_threads";
 import { LINT_FILE, lintWrappedSource, makeLintProgram, validateLintContext } from "./lint-program";
 import {
     LINT_MAX_DIAGNOSTICS, LINT_MAX_SOURCE_LENGTH, LINT_RULE_IDS,
-    LintRuleId, LintSeverity, LintContext, LintRules, normalizeLintRules, validLintRules, typedRulesEnabled, TYPED_RULE_IDS
+    LintRuleId, LintSeverity, LintContext, LintRules, normalizeLintRules, validLintRules, typedRulesEnabled, TYPED_RULE_IDS, STRICT_NULL_RULE
 } from "./lint-rules";
 
 type LintDiagnostic = {
@@ -62,6 +62,13 @@ export async function analyzeLint(input: LintInput, settings: any = {}): Promise
             const severity = rules[id];
             eslintRules[id] = severity === "off" ? 0 : severity === "error" ? 2 : 1;
         }
+        // Without strictNullChecks this rule both reports a synthetic configuration
+        // error and may produce misleading findings inside the body. Preserve the
+        // user's settings, skip only that rule, and explain the prerequisite.
+        const skipped = program && rules[STRICT_NULL_RULE] !== "off" &&
+            !(program.getCompilerOptions().strictNullChecks ?? program.getCompilerOptions().strict)
+            ? [STRICT_NULL_RULE] : [];
+        for (const id of skipped) eslintRules[id] = 0;
         // Never load user project configuration or execute fixes. Typed rules
         // receive only our explicitly constructed in-memory Program.
         const engine = new tools.ESLint({
@@ -123,7 +130,7 @@ export async function analyzeLint(input: LintInput, settings: any = {}): Promise
             });
         }
         return { status: 200, body: { eslintVersion: tools.ESLint.version, diagnostics, truncated,
-            ...(typedResult ? { typed: { status: typedResult.unavailable.length ? "partial" : "complete", missing: typedResult.unavailable } } : {}) } };
+            ...(typedResult ? { typed: { status: typedResult.unavailable.length || skipped.length ? "partial" : "complete", missing: typedResult.unavailable, ...(skipped.length ? { skipped } : {}) } } : {}) } };
     } catch {
         return { status: 422, body: { error: "Cannot lint this source" } };
     }

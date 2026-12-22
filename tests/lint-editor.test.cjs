@@ -27,7 +27,7 @@ function fixture() {
         const req = { options, aborted: false,
             done(fn) { done = fn; return this; }, fail(fn) { fail = fn; return this; },
             abort() { this.aborted = true; fail?.({}, 'abort'); },
-            resolve(diagnostics, truncated = false) { done({ diagnostics, truncated }); },
+            resolve(diagnostics, truncated = false, typed) { done({ diagnostics, truncated, typed }); },
             reject(status) { fail({ status }, 'error'); }
         };
         requests.push(req); return req;
@@ -202,4 +202,33 @@ test('saved icon preference off and in-flight typed reply respect current prefer
     f.requests[2].resolve([diagnostic('@typescript-eslint/no-floating-promises', 'error')]);
     assert.equal(f.markers(model).length, 1); assert.deepEqual(model.decorations(), []);
     f.endLintSession(owner); assert.equal(model.listeners(), 0);
+});
+
+test('Rev13 rules default Off on legacy nodes, can be individually enabled, and reset preserves old defaults', () => {
+    const f = fixture(), owner = { lintEnabled: true, lintRules: { 'prefer-const': 'info' } }, model = f.makeModel('if (true) node.warn(1);');
+    f.prepareLintSession(owner); f.attach(owner, model); f.flush();
+    const ids = ['no-misused-promises', 'no-unnecessary-condition', 'no-unnecessary-type-assertion', 'no-unsafe-member-access', 'no-unsafe-assignment'].map(id => '@typescript-eslint/' + id);
+    const rules = JSON.parse(f.requests[0].options.data).rules;
+    assert.equal(rules['prefer-const'], 'info');
+    for (const id of ids) assert.equal(rules[id], 'off');
+    assert.equal(JSON.parse(f.requests[0].options.data).context, undefined);
+    for (let i = 0; i < ids.length; i++) {
+        assert.equal(f.$('#node-ts-lint-rule-' + (i + 8)).val(), 'off');
+        f.$('#node-ts-lint-rule-' + (i + 8)).val('warning').trigger('change');
+        f.flush();
+        const body = JSON.parse(f.requests.at(-1).options.data);
+        assert.equal(body.rules[ids[i]], 'warning');
+        assert.equal(body.context.strict, false);
+    }
+    const last = f.requests.at(-1);
+    last.resolve([diagnostic(ids[0], 'warning')], false, { status: 'partial', missing: [], skipped: [ids[1]] });
+    assert.equal(f.markers(model)[0].code, ids[0]);
+    assert.match(f.$('#node-ts-lint-status').text(), /no-unnecessary-condition skipped: enable strictNullChecks/);
+    f.$('#node-ts-lint-reset').trigger('click'); f.flush();
+    const reset = JSON.parse(f.requests.at(-1).options.data);
+    assert.equal(reset.context, undefined);
+    assert.equal(reset.rules['prefer-const'], 'warning');
+    for (const id of ids) assert.equal(reset.rules[id], 'off');
+    f.endLintSession(owner);
+    assert.deepEqual(f.markers(model), []);
 });

@@ -210,3 +210,82 @@ test('missing typed worker falls back to syntax diagnostics with explicit status
         delete require.cache[entry];
     } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
+
+const expandedRules = {
+    "@typescript-eslint/no-misused-promises": "error",
+    "@typescript-eslint/no-unnecessary-condition": "warning",
+    "@typescript-eslint/no-unnecessary-type-assertion": "info",
+    "@typescript-eslint/no-unsafe-member-access": "hint",
+    "@typescript-eslint/no-unsafe-assignment": "error"
+};
+const expandedDeclare = [
+    "declare function registerHandler(callback: () => void): void;",
+    "declare function getQuantity(): number;",
+    "declare function getMaybeQuantity(): number | undefined;"
+].join("\n");
+const expandedCode = [
+    "const raw = msg.payload;",
+    "node.warn(raw.quantity);",
+    "registerHandler(async () => { await Promise.resolve(); });",
+    "const quantity = getQuantity();",
+    "if (quantity !== undefined) node.warn(quantity);",
+    "const copy = quantity as number;",
+    "const maybe = getMaybeQuantity();",
+    "if (maybe !== undefined) node.warn(maybe);",
+    "const safe: unknown = msg.payload;",
+    "registerHandler(() => node.warn(copy));",
+    "msg.payload = 20;",
+    "return msg;"
+].join("\n");
+const expectedExpanded = [
+    ["@typescript-eslint/no-unsafe-assignment", 1, "error"],
+    ["@typescript-eslint/no-unsafe-member-access", 2, "hint"],
+    ["@typescript-eslint/no-misused-promises", 3, "error"],
+    ["@typescript-eslint/no-unnecessary-condition", 5, "warning"],
+    ["@typescript-eslint/no-unnecessary-type-assertion", 6, "info"]
+];
+const findings = result => result.diagnostics.map(d => [d.ruleId, d.line, d.severity]);
+
+test("Rev13 rules are all Off by default; legacy requests remain syntax-only", async () => {
+    const f = fixture();
+    for (const rules of [undefined, Object.fromEntries(Object.keys(expandedRules).map(id => [id, "off"]))]) {
+        const { status, result } = await f.request({ kind: "function", code: expandedCode, rules });
+        assert.equal(status, 200);
+        assert.equal(result.typed, undefined);
+        assert.deepEqual(result.diagnostics, []);
+    }
+});
+
+test("five new typed rules detect unsafe operations and avoid flagging safe alternatives", async () => {
+    const { status, result } = await fixture().request({ kind: "function", code: expandedCode,
+        rules: expandedRules, context: typedContext([], expandedDeclare) });
+    assert.equal(status, 200);
+    assert.deepEqual(result.typed, { status: "complete", missing: [] });
+    assert.deepEqual(findings(result), expectedExpanded);
+    for (const d of result.diagnostics) assert.ok(d.endLine >= d.line && d.endColumn > d.column);
+});
+
+test("strictNullChecks prerequisite skips only unnecessary-condition; explicit overrides work in both directions", async () => {
+    const f = fixture();
+    const input = { kind: "function", code: expandedCode, rules: expandedRules };
+    const disabled = await f.request({ ...input, context: typedContext([], expandedDeclare, { strictNullChecks: false }) });
+    assert.equal(disabled.status, 200);
+    assert.deepEqual(disabled.result.typed, { status: "partial", missing: [], skipped: ["@typescript-eslint/no-unnecessary-condition"] });
+    assert.deepEqual(findings(disabled.result), expectedExpanded.filter(row => row[0] !== "@typescript-eslint/no-unnecessary-condition"));
+    const enabled = await f.request({ ...input, context: { ...typedContext([], expandedDeclare, { strictNullChecks: true }), strict: false } });
+    assert.equal(enabled.status, 200);
+    assert.deepEqual(enabled.result.typed, { status: "complete", missing: [] });
+    assert.deepEqual(findings(enabled.result), expectedExpanded);
+});
+
+test("a single new rule independently activates typed lint and resolves native and custom declarations", async () => {
+    const { status, result } = await fixture().request({
+        kind: "function",
+        rules: { "@typescript-eslint/no-unsafe-assignment": "warning" },
+        context: typedContext([{ var: "pathLib", module: "node:path" }], "declare function getUntyped(): any;"),
+        code: 'const x = getUntyped();\nconst safe: unknown = getUntyped();\nconst file = pathLib.join("/config", "inventory");\nmsg.payload = file;\nreturn msg;'
+    });
+    assert.equal(status, 200);
+    assert.deepEqual(result.typed, { status: "complete", missing: [] });
+    assert.deepEqual(findings(result), [["@typescript-eslint/no-unsafe-assignment", 1, "warning"]]);
+});

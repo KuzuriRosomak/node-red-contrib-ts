@@ -1,7 +1,7 @@
 import {
     LINT_DEFAULT_RULES, LINT_MAX_DIAGNOSTICS, LINT_MAX_SOURCE_LENGTH,
     LINT_RULE_IDS, LINT_SEVERITIES, LintRules, LintSeverity,
-    isLintSeverity, normalizeLintRules, EMPTY_LINT_CONTEXT, LintContext, TYPED_RULE_IDS, typedRulesEnabled
+    isLintSeverity, normalizeLintRules, EMPTY_LINT_CONTEXT, LintContext, TYPED_RULE_IDS, typedRulesEnabled, STRICT_NULL_RULE
 } from "./lint-rules";
 
 const MARKER_OWNER = "node-red-contrib-ts-eslint";
@@ -19,7 +19,7 @@ type ModelState = {
     busy: boolean;
     truncated: boolean;
     error?: string;
-    typed?: { status: string; missing: string[] };
+    typed?: { status: string; missing: string[]; skipped?: string[] };
     decorations: string[];
     markers: any[];
 };
@@ -38,10 +38,12 @@ function renderStatus(session: LintSession): void {
     const count = models.reduce((sum, state) => sum + state.count, 0);
     const typed = typedRulesEnabled(session.rules);
     const partial = [...new Set(models.flatMap(state => state.typed?.missing ?? []))];
-    const typeLabel = typed ? (partial.length ? ` Typed lint: incomplete (${partial.join(", ")}).` : models.some(state => state.typed?.status === "unavailable") ? " Typed lint unavailable." : " Typed lint enabled.") : "";
+    const skipped = typed && models.some(state => state.typed?.skipped?.includes(STRICT_NULL_RULE));
+    const typeLabel = typed ? (partial.length ? ` Typed lint: incomplete (${partial.join(", ")}).` : models.some(state => state.typed?.status === "unavailable") ? " Typed lint unavailable." : skipped ? " Typed lint: incomplete." : " Typed lint enabled.") : "";
+    const skippedLabel = skipped ? " no-unnecessary-condition skipped: enable strictNullChecks." : "";
     const text = !session.enabled ? "Disabled. TypeScript diagnostics remain active."
         : error ?? (models.some(state => state.busy) ? "ESLint is checking code..."
-            : models.length ? `ESLint: ${count} diagnostic${count === 1 ? "" : "s"}${models.some(state => state.truncated) ? " (results limited)" : ""}.${typeLabel}`
+            : models.length ? `ESLint: ${count} diagnostic${count === 1 ? "" : "s"}${models.some(state => state.truncated) ? " (results limited)" : ""}.${typeLabel}${skippedLabel}`
                 : "Waiting for a Monaco code editor.");
     $("#node-ts-lint-status").text(text);
 }

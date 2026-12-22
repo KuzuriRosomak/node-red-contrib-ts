@@ -1,3 +1,5 @@
+import { attachLintEditor, endLintSession, prepareLintSession } from "./lint-editor";
+
 declare const RED: any;
 declare const window: typeof globalThis & {
     monaco: any;
@@ -568,7 +570,10 @@ function configTsEditor(options: any, that: any) {
             clearInterval: true,
         },
         onready: (editor: any) => {
-            if (session && typeSession === session) onTsEditorReady(editor);
+            if (session && typeSession === session) {
+                onTsEditorReady(editor);
+                attachLintEditor(that, editor, options.stateId);
+            }
         },
     };
     return tsOptions;
@@ -579,7 +584,10 @@ function setEditor(editor: any) {
         // Ignore delayed callbacks from an editor session that has already closed.
         const session = typeSession;
         setTimeout(() => {
-            if (session && typeSession === session) onTsEditorReady(editor);
+            if (session && typeSession === session) {
+                onTsEditorReady(editor);
+                attachLintEditor(session.owner, editor, editor.__stateId);
+            }
         }, 100);
     } else {
         console.warn("[TS] setEditor unknown editor type:", editor.type);
@@ -861,6 +869,8 @@ RED.nodes.registerType("typescript", {
         useVm: { value: false },
         strictMode: { value: false },
         compilerOverrides: { value: "{}" },
+        lintEnabled: { value: false },
+        lintRules: { value: "{}" },
         updated: { value: 0 },
         declare: { value: "" },
         noerr: {
@@ -923,6 +933,7 @@ RED.nodes.registerType("typescript", {
         beginTypeSession(this);
         $("#node-input-strictMode").prop("checked", this.strictMode === true);
         prepareCompilerOverrides(this);
+        prepareLintSession(this);
 
         var tabs = RED.tabs.create({
             id: "func-tabs",
@@ -1231,6 +1242,9 @@ RED.nodes.registerType("typescript", {
     },
     oneditsave: function (this: any) {
         var node = this;
+        // Lint is advisory: clear its independent markers before collecting
+        // TypeScript annotations for the existing flow validation.
+        endLintSession(node);
         var noerr = 0;
         $("#node-input-noerr").val(0);
 
@@ -1289,6 +1303,7 @@ RED.nodes.registerType("typescript", {
     },
     oneditcancel: function (this: any) {
         var node = this;
+        endLintSession(node);
 
         node.editor.destroy();
         delete node.editor;

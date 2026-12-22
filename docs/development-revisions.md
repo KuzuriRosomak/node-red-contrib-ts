@@ -10,6 +10,7 @@ This branch contains cumulative test revisions of node-red-contrib-ts 1.2.7. Rev
 - [Strict Mode](strict-mode.md)
 - [Advanced compiler options](compiler-options.md)
 - [Local npm declaration loading](external-modules.md)
+- [Optional ESLint diagnostics](eslint.md)
 
 ## Change history
 
@@ -24,6 +25,7 @@ This branch contains cumulative test revisions of node-red-contrib-ts 1.2.7. Rev
 | 8.1 (development) | Explicit NODE_PATH roots, package precedence, cache directory identities, and native module request filtering; automated endpoint tests and manual T22.1–T22.10 passed. |
 | 8.2 (development) | Dependency hygiene: remove npm-run-all and its transitive dependencies, update the Node-RED utility declarations to eliminate the JSONata dependency, repair development watch scripts, and require dependency audits in CI. Runtime and editor source are unchanged. |
 | 9 (development) | Pin the server-side TypeScript compiler to 6.0.3, preserve expression-only transpilation, and add automated runtime lifecycle tests for both VM modes. Monaco's embedded compiler remains unchanged. |
+| 10 (development) | Opt-in syntax-based ESLint, five editor severity levels, independent markers, authenticated diagnostics endpoint and editor lifecycle tests. |
 
 ## Building and testing
 
@@ -61,14 +63,20 @@ During some editor openings the total extra-lib count was 125 instead of 124; th
 - On 2026-12-22 the latest stable npm TypeScript release was 7.1.2. The new native compiler has a different API, so adopting it would require migrating the transpiler and restricted declaration-resolution host. TypeScript 6.0.3 retains the API needed by this project and is within the officially supported typescript-eslint range (>=4.8.4 <6.1.0 at the time of this decision).
 - Pin the server compiler to 6.0.3 rather than allowing npm to select an incompatible major version. The embedded Monaco TypeScript version in Node-RED 5.0.9 was measured as 5.9.3. We do not replace Node-RED's editor or worker. Editor diagnostics therefore remain on 5.9.3; TypeScript 6-only behavior is not guaranteed to match between editor and runtime.
 - TypeScript 6 adds a strict-mode prologue to the transpiled async IIFE by default. The non-VM evaluator expects the output to be an expression. Explicitly set alwaysStrict:false in the transpiler to preserve the existing runtime behavior. This is separate from the editor's per-node Strict Mode controls.
-- Local Node.js 24.24.0 verification: TypeScript 6.0.3 build/lint, nine existing declaration API tests, two new runtime tests (async input and lifecycle in both VM modes), zero known vulnerabilities in full and production audits, and a real-package integration probe with 113 declaration/manifest files and successful Zod/Lodash/Signals/path execution in both VM modes. The probe used the split local and NODE_PATH installation layout. Manual Home Assistant verification of revision 9 is pending.
+- Local Node.js 24.24.0 verification: TypeScript 6.0.3 build/lint, nine existing declaration API tests, two new runtime tests (async input and lifecycle in both VM modes), zero known vulnerabilities in full and production audits, and a real-package integration probe with 113 declaration/manifest files and successful Zod/Lodash/Signals/path execution in both VM modes. The probe used the split local and NODE_PATH installation layout. Manual Home Assistant verification T24.1 and T24.2 passed on 2026-12-22: backend 6.0.3, editor 5.9.3, 113 declaration/manifest files and successful combined execution in both VM modes (quantity 15, path /config/inventory, build date 2026-12-22T19:50:12.649Z).
 - References: https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/ and https://typescript-eslint.io/users/dependency-versions/.
+
+## Revision 10 local verification
+
+- 2026-12-22: build, TypeScript checking, 21 automated tests (11 earlier tests, seven ESLint endpoint tests and three mock editor tests), archive creation and generated editor JavaScript syntax check passed. Full and production npm audits reported zero known vulnerabilities. ESLint introduces optional dependencies; total lockfile audit dependency count increased from 51 to 146.
+- The published Node-RED 5.0.9 editor client filters getAnnotations() by the model language owner (or embedded markers); our separate ESLint marker owner is not included. The admin API parses JSON request bodies before the registered route. This is a source inspection, not a live Home Assistant integration test.
+- GitHub CI/ClamAV and manual Home Assistant T25.1–T25.5 remain pending. The VM label now explicitly describes a separate JavaScript context rather than implying a security sandbox; runtime VM behavior is unchanged.
 
 ## Remaining work
 
-- Verify the revision 9 archive in Home Assistant after restarting Node-RED; confirm the backend compiler is 6.0.3, editor diagnostics on Monaco 5.9.3, async runtime behavior and declaration isolation. Evaluate a future TypeScript 7 migration separately, once the new API and tooling ecosystem are compatible.
+- Evaluate a future TypeScript 7 migration separately, once the new API and tooling ecosystem are compatible.
 - Do not make `@preact/signals-core` a mandatory dependency of the node; evaluate signals, computed values, effects, and cleanup in future flow services.
-- Evaluate optional ESLint integration with typescript-eslint and eslint-plugin-sonarjs as a separate feature. Preserve original rule identifiers and present source, severity and rule ID; support Off, Hint, Information, Warning and Error in the editor presentation layer, with lint-rule severity mapping and independent SonarJS configuration. Consider licensing and duplicate diagnostics. Design: server-side linting of virtual async node bodies, independent per-node enablement and rule severity, recommended/strict presets, separate Monaco markers, debounced requests and stale-result handling. Start with syntax-based rules; add typed linting using a consistent TypeScript program and resolved module declarations. Consider explicit code actions and safe autofix after diagnostics are stable. Keep linting separate from runtime transpilation and make any deployment enforcement opt-in. Check supported Node.js, ESLint and TypeScript versions and add regression tests before release. See https://eslint.org/docs/latest/integrate/nodejs-api and https://typescript-eslint.io/getting-started/typed-linting/.
+- Manually verify revision 10 in Home Assistant: see [ESLint test plan](eslint.md). Future work includes type-aware rules (such as `@typescript-eslint/no-floating-promises`), additional presets, SonarJS (including licensing and duplicate diagnostics), and explicit safe code actions. Keep deployment enforcement opt-in and separate from transpilation.
 - Shared type declarations and shared TypeScript modules.
 - Full semantic validation before deployment, including consistent compiler settings.
 - Automated regression tests and broader version compatibility.

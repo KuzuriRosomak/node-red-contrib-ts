@@ -1,0 +1,118 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { buildSync } = require('esbuild');
+const source = buildSync({ entryPoints: [require.resolve('../src/lint-editor.ts')], bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text;
+const OWNER = 'node-red-contrib-ts-eslint';
+function fixture() {
+    const controls = new Map(), requests = [], timers = new Map(), markers = new Map();
+    let nextTimer = 0;
+    function control() {
+        const events = {}, props = {}; let value, content;
+        return {
+            val(v) { if (arguments.length) { value = v; return this; } return value; },
+            prop(k, v) { if (arguments.length > 1) { props[k] = v; return this; } return props[k]; },
+            text(v) { if (arguments.length) { content = v; return this; } return content; },
+            empty() { return this; }, css() { return this; }, appendTo() { return this; },
+            attr(k, v) { if (k === 'id') controls.set('#' + v, this); return this; },
+            on(k, fn) { events[k] = fn; return this; }, trigger(k) { events[k]?.(); }
+        };
+    }
+    function $(selector) {
+        if (selector.startsWith('<')) return control();
+        if (!controls.has(selector)) controls.set(selector, control());
+        return controls.get(selector);
+    }
+    $.ajax = options => {
+        let done, fail;
+        const req = { options, aborted: false,
+            done(fn) { done = fn; return this; }, fail(fn) { fail = fn; return this; },
+            abort() { this.aborted = true; fail?.({}, 'abort'); },
+            resolve(diagnostics, truncated = false) { done({ diagnostics, truncated }); },
+            reject(status) { fail({ status }, 'error'); }
+        };
+        requests.push(req); return req;
+    };
+    const monaco = { MarkerSeverity: { Error: 8, Warning: 4, Info: 2, Hint: 1 }, editor: {
+        setModelMarkers(model, owner, results) {
+            if (!markers.has(model)) markers.set(model, new Map());
+            markers.get(model).set(owner, results);
+        }
+    } };
+    const module = { exports: {} };
+    new Function('module', 'exports', 'require', 'window', '$', 'setTimeout', 'clearTimeout', source)(module, module.exports, require, { monaco }, $, (fn, delay) => {
+        assert.equal(delay, 600); timers.set(++nextTimer, fn); return nextTimer;
+    }, id => timers.delete(id));
+    function makeModel(value = 'let value: any = 1;') {
+        let version = 1, disposed = false;
+        const changes = new Set(), disposal = new Set();
+        function subscribe(set, fn) { set.add(fn); return { dispose() { set.delete(fn); } }; }
+        const model = {
+            getValue: () => value, getVersionId: () => version, isDisposed: () => disposed,
+            getLineCount: () => value.split('\n').length,
+            getLineMaxColumn: line => value.split('\n')[line - 1].length + 1,
+            onDidChangeContent: fn => subscribe(changes, fn), onWillDispose: fn => subscribe(disposal, fn),
+            change(newValue) { value = newValue; version++; [...changes].forEach(fn => fn()); },
+            dispose() { [...disposal].forEach(fn => fn()); disposed = true; },
+            listeners: () => changes.size + disposal.size
+        };
+        return model;
+    }
+    function flush() { for (const [id, fn] of [...timers]) { if (timers.delete(id)) fn(); } }
+    function attach(owner, model, suffix = 'editor') { module.exports.attachLintEditor(owner, { type: 'monaco', getModel: () => model }, 'node/' + suffix); }
+    return { ...module.exports, $, requests, flush, makeModel, attach, markers: (model, owner = OWNER) => markers.get(model)?.get(owner), setMarkers: monaco.editor.setModelMarkers };
+}
+function diagnostic(ruleId, severity) { return { ruleId, severity, message: 'Test diagnostic', line: 1, column: 1, endLine: 1, endColumn: 4 }; }
+
+test('editor is opt-in; all four displayed severities and original rule codes are independent of TS markers', () => {
+    const f = fixture(), owner = {}, model = f.makeModel();
+    f.prepareLintSession(owner); f.attach(owner, model); f.flush();
+    assert.equal(f.requests.length, 0);
+    f.setMarkers(model, 'typescript', [{ code: 'TS2322' }]);
+    f.$('#node-input-lintEnabled').prop('checked', true).trigger('change'); f.flush();
+    assert.equal(f.requests.length, 1);
+    f.requests[0].resolve([
+        diagnostic('@typescript-eslint/no-explicit-any', 'error'), diagnostic('prefer-const', 'warning'),
+        diagnostic('no-var', 'info'), diagnostic('@typescript-eslint/no-non-null-assertion', 'hint'),
+        diagnostic('no-debugger', 'off'), diagnostic('not-allowed', 'error')
+    ]);
+    assert.deepEqual(f.markers(model).map(m => [m.severity, m.source, m.code]), [
+        [8, 'ESLint · Error', '@typescript-eslint/no-explicit-any'], [4, 'ESLint · Warning', 'prefer-const'],
+        [2, 'ESLint · Information', 'no-var'], [1, 'ESLint · Hint', '@typescript-eslint/no-non-null-assertion']
+    ]);
+    assert.equal(f.$('#node-ts-lint-status').text(), 'ESLint: 4 diagnostics.');
+    f.$('#node-input-lintEnabled').prop('checked', false).trigger('change'); f.flush();
+    assert.deepEqual(f.markers(model), []); assert.deepEqual(f.markers(model, 'typescript'), [{ code: 'TS2322' }]);
+    f.endLintSession(owner); assert.equal(model.listeners(), 0);
+});
+
+test('editor debounces edits, aborts stale requests, ignores late replies and clears markers at session close', () => {
+    const f = fixture(), owner = { lintEnabled: true }, model = f.makeModel();
+    f.prepareLintSession(owner); f.attach(owner, model); f.attach(owner, model); f.flush();
+    assert.equal(f.requests.length, 1); assert.equal(model.listeners(), 2);
+    model.change('const v: any = 3;'); model.change('const v = 3;'); f.flush();
+    assert.equal(f.requests.length, 2); assert.equal(f.requests[0].aborted, true);
+    assert.equal(JSON.parse(f.requests[1].options.data).code, 'const v = 3;');
+    f.requests[0].resolve([diagnostic('prefer-const', 'warning')]); assert.deepEqual(f.markers(model), []);
+    f.requests[1].resolve([diagnostic('no-var', 'hint')]); assert.equal(f.markers(model).length, 1);
+    model.change('const v = 4;'); f.flush(); f.endLintSession(owner);
+    assert.equal(f.requests[2].aborted, true); assert.equal(model.listeners(), 0);
+    const owner2 = { lintEnabled: true }, model2 = f.makeModel();
+    f.prepareLintSession(owner2); f.attach(owner2, model2); f.flush();
+    f.requests[2].resolve([diagnostic('no-var', 'error')]);
+    assert.deepEqual(f.markers(model), []); assert.deepEqual(f.markers(model2), []);
+    f.requests[3].resolve([]); assert.equal(f.$('#node-ts-lint-status').text(), 'ESLint: 0 diagnostics.');
+});
+
+test('only executable tabs are linted, disposal cancels requests, rule updates reset safely', () => {
+    const f = fixture(), owner = { lintEnabled: true }, init = f.makeModel(), stop = f.makeModel(), declarations = f.makeModel();
+    f.prepareLintSession(owner); f.attach(owner, init, 'initEditor'); f.attach(owner, stop, 'finalizeEditor'); f.attach(owner, declarations, 'declareEditor'); f.flush();
+    assert.deepEqual(f.requests.map(r => JSON.parse(r.options.data).kind), ['initialize', 'finalize']);
+    assert.equal(declarations.listeners(), 0);
+    init.dispose(); assert.equal(f.requests[0].aborted, true); assert.equal(init.listeners(), 0);
+    f.requests[1].reject(503); assert.match(f.$('#node-ts-lint-status').text(), /unavailable/);
+    f.$('#node-ts-lint-rule-0').val('off').trigger('change'); f.flush();
+    assert.equal(JSON.parse(f.requests[2].options.data).rules['@typescript-eslint/no-explicit-any'], 'off');
+    f.$('#node-ts-lint-reset').trigger('click'); f.flush();
+    assert.equal(JSON.parse(f.requests[3].options.data).rules['@typescript-eslint/no-explicit-any'], 'error');
+    f.endLintSession(owner); assert.equal(stop.listeners(), 0);
+});

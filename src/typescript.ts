@@ -2,6 +2,7 @@ import { NodeAPI, Node, NodeDef } from 'node-red';
 import * as vm from 'vm';
 import ts from 'typescript';
 import { registerModuleTypes } from './module-types';
+import { registerLint } from './lint';
 
 interface TypeScriptNodeDef extends NodeDef {
     name: string;
@@ -389,6 +390,7 @@ interface TsNode extends Node {
 
 export = (RED: NodeAPI) => {
     registerModuleTypes(RED);
+    registerLint(RED);
     const TypeScriptNode = function(this: TsNode, def: TypeScriptNodeDef) {
         RED.nodes.createNode(this, def);
 

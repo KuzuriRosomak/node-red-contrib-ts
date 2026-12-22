@@ -10,7 +10,7 @@ const config = {
   target: 'node18',
   format: 'cjs',
   outdir: 'dist',
-  external: ['node-red', 'typescript'],
+  external: ['node-red', 'typescript', 'eslint', '@typescript-eslint/parser', '@typescript-eslint/eslint-plugin'],
   sourcemap: false,
   minify: true,
   treeShaking: true,

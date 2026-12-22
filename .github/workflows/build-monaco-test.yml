@@ -22,7 +22,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
-      - run: node --test tests/module-types.test.cjs
+      - run: node --test tests/*.test.cjs
       - name: Pack and inspect
         run: |
           npm pack --pack-destination "$RUNNER_TEMP"
@@ -43,7 +43,7 @@ jobs:
           clamscan --infected --recursive "$RUNNER_TEMP/node-red-contrib-ts-1.2.7.tgz" "$RUNNER_TEMP/scan"
       - uses: actions/upload-artifact@v6
         with:
-          name: node-red-contrib-ts-1.2.7-rev8-2
+          name: node-red-contrib-ts-1.2.7-rev9
           path: ${{ runner.temp }}/node-red-contrib-ts-1.2.7.tgz
           if-no-files-found: error
           retention-days: 30

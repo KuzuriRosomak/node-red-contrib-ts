@@ -132,7 +132,10 @@ function compileTypeScript(node: Node, script: string): string {
                 noImplicitAny: false,
                 noImplicitThis: false,
                 noImplicitReturns: false,
-                noImplicitUseStrict: false,
+                // The runtime evaluates the transpiled async IIFE as an
+                // expression. TypeScript 6 emits a use-strict prologue by
+                // default, even with strict:false; keep expression-only emit.
+                alwaysStrict: false,
                 
                 // Disable all error checking
                 noUnusedLocals: false,

@@ -76,3 +76,14 @@ Typed linting runs in a separate worker thread (one active per registered endpoi
 5. Run the successful T25 combined test with both typed rules enabled and both VM modes. Verify normal payload and no deployment block for ESLint-only findings.
 
 Local automated tests exercise the virtual worker, promise/non-Promise behavior, custom declarations, local and NODE_PATH package types, denied and unavailable packages, no access to arbitrary declaration files, worker fallback, separate icons, cleanup and context changes. Actual gutter rendering and responsiveness on Home Assistant still need manual verification.
+
+## Revision 12: Show ESLint icons
+
+A per-node **Show ESLint icons** checkbox appears beside **Enable ESLint (editor only)**. It defaults to On, including existing nodes imported from Rev11. Turning it Off removes only this package's gutter glyphs. The ESLint underlines, severity, rule ID, marker count, and TypeScript diagnostics remain unchanged. The preference is saved with the node and can be set independently of lint enablement. Selecting it again restores icons from the current validated markers without a new syntax or typed worker request. If another tool already uses the glyph margin, its setting and decorations are preserved.
+
+### T27 manual test
+
+1. Install Rev12 and restart Node-RED. Open a Rev11 test node with ESLint enabled and confirm the new checkbox is checked by default. Check spacing in the Setup row.
+2. With existing diagnostic markers, uncheck Show ESLint icons. Confirm the ESLint markers and diagnostic count remain, while the ESLint gutter glyphs disappear. Recheck; the glyphs should reappear without waiting for a typed worker.
+3. Uncheck and press Done. Reopen, verify the preference persists. Switch nodes and confirm independent settings. Toggle ESLint itself and confirm that Off still controls all lint diagnostics while Show ESLint icons remains a separate preference.
+4. Verify cleanup on Close/Done/Cancel and a normal runtime payload. No new lint rules or dependency changes in this revision.

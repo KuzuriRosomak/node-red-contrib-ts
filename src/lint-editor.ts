@@ -21,8 +21,9 @@ type ModelState = {
     error?: string;
     typed?: { status: string; missing: string[] };
     decorations: string[];
+    markers: any[];
 };
-type LintSession = { owner: any; models: Map<any, ModelState>; enabled: boolean; rules: LintRules;
+type LintSession = { owner: any; models: Map<any, ModelState>; enabled: boolean; showIcons: boolean; rules: LintRules;
     readContext: () => LintContext; context: LintContext; contextKey: string;
     declarationModels: Map<any, Array<{ dispose(): void }>>; glyphEditors: Map<any, { original: boolean; subscription?: { dispose(): void } }> };
 
@@ -57,6 +58,7 @@ function clearModel(state: ModelState): void {
         if (state.decorations.length) state.decorations = state.model.deltaDecorations(state.decorations, []);
     }
     state.decorations = [];
+    state.markers = [];
     state.typed = undefined;
     state.count = 0;
     state.busy = false;
@@ -120,7 +122,7 @@ function toMarker(model: any, item: any): any | undefined {
 // One gutter icon per line; when severities overlap use the highest one.
 // Independent decoration IDs ensure TypeScript/breakpoint markers stay intact.
 function renderGlyphs(state: ModelState, markers: any[]): void {
-    if (typeof state.model.deltaDecorations !== "function") return;
+    if (state.model.isDisposed() || typeof state.model.deltaDecorations !== "function") return;
     const monaco = monacoApi();
     const byLine = new Map<number, any[]>();
     for (const marker of markers) {
@@ -140,6 +142,16 @@ function renderGlyphs(state: ModelState, markers: any[]): void {
         };
     });
     state.decorations = state.model.deltaDecorations(state.decorations, decorations);
+}
+
+// Toggling presentation reuses the already validated markers, never queues
+// another ESLint request or clears TypeScript/ESLint diagnostics.
+function updateIconPresentation(session: LintSession): void {
+    const visible = session.enabled && session.showIcons;
+    for (const [editor, state] of session.glyphEditors) {
+        editor.updateOptions({ glyphMargin: visible || state.original });
+    }
+    for (const state of session.models.values()) renderGlyphs(state, visible ? state.markers : []);
 }
 
 export function refreshLintContext(owner: any, force = false): void {
@@ -195,7 +207,8 @@ function schedule(session: LintSession, state: ModelState): void {
                 const markers = result.diagnostics.slice(0, LINT_MAX_DIAGNOSTICS)
                     .map((item: any) => toMarker(state.model, item)).filter(Boolean);
                 monacoApi().editor.setModelMarkers(state.model, MARKER_OWNER, markers);
-                renderGlyphs(state, markers);
+                state.markers = markers;
+                if (session.enabled && session.showIcons) renderGlyphs(state, markers);
                 state.typed = result.typed;
                 state.count = markers.length;
                 state.truncated = result.truncated === true;
@@ -237,11 +250,11 @@ export function attachLintEditor(owner: any, editor: any, stateId: unknown): voi
         const original = option === undefined ? editor.getRawOptions?.().glyphMargin === true : editor.getOption?.(option) === true;
         const subscription = editor.onDidDispose?.(() => session.glyphEditors.delete(editor));
         session.glyphEditors.set(editor, { original, subscription });
-        if (session.enabled && !original) editor.updateOptions({ glyphMargin: true });
+        if (session.enabled && session.showIcons && !original) editor.updateOptions({ glyphMargin: true });
     }
     if (session.models.has(model)) return;
     const state: ModelState = {
-        model, kind, generation: 0, subscriptions: [], count: 0, busy: false, truncated: false, decorations: []
+        model, kind, generation: 0, subscriptions: [], count: 0, busy: false, truncated: false, decorations: [], markers: []
     };
     session.models.set(model, state);
     state.subscriptions.push(model.onDidChangeContent(() => schedule(session, state)));
@@ -252,11 +265,12 @@ export function attachLintEditor(owner: any, editor: any, stateId: unknown): voi
 export function prepareLintSession(owner: any, readContext: () => LintContext = () => EMPTY_LINT_CONTEXT): void {
     if (lintSession) endLintSession(lintSession.owner);
     const session: LintSession = {
-        owner, models: new Map(), enabled: owner.lintEnabled === true, rules: normalizeLintRules(owner.lintRules), readContext, context: EMPTY_LINT_CONTEXT, contextKey: "", declarationModels: new Map(), glyphEditors: new Map()
+        owner, models: new Map(), enabled: owner.lintEnabled === true, showIcons: owner.lintShowIcons !== false, rules: normalizeLintRules(owner.lintRules), readContext, context: EMPTY_LINT_CONTEXT, contextKey: "", declarationModels: new Map(), glyphEditors: new Map()
     };
     lintSession = session;
     refreshLintContext(owner);
     const enabled = $("#node-input-lintEnabled").prop("checked", session.enabled);
+    const showIcons = $("#node-input-lintShowIcons").prop("checked", session.showIcons);
     const hidden = $("#node-input-lintRules").val(JSON.stringify(session.rules));
     const container = $("#node-ts-lint-rules").empty();
     const selects = new Map<string, any>();
@@ -283,8 +297,13 @@ export function prepareLintSession(owner: any, readContext: () => LintContext = 
     }
     enabled.on("change", () => {
         session.enabled = enabled.prop("checked") === true;
-        for (const [editor, state] of session.glyphEditors) editor.updateOptions({ glyphMargin: session.enabled || state.original });
+        updateIconPresentation(session);
         refresh();
+    });
+    showIcons.on("change", () => {
+        if (lintSession !== session) return;
+        session.showIcons = showIcons.prop("checked") === true;
+        updateIconPresentation(session);
     });
     $("#node-ts-lint-reset").on("click", () => {
         session.rules = { ...LINT_DEFAULT_RULES };

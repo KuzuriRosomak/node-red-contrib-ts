@@ -9,6 +9,19 @@
         .monaco-editor .nr-ts-lint-info::before { content: "\f05a"; color: var(--vscode-editorInfo-foreground, #3794ff); }
         .monaco-editor .nr-ts-lint-hint::before { content: "\f0eb"; color: var(--vscode-editorHint-foreground, #a0a0a0); }
 
+        /* Keep the native label column; give the two options roughly the
+           same separation as the label-to-first-checkbox spacing. */
+        #func-tab-config .nr-ts-lint-options {
+            display: inline-flex; width: calc(100% - 105px); align-items: center;
+            vertical-align: middle; flex-wrap: wrap; gap: 8px 44px;
+        }
+        #func-tab-config .nr-ts-lint-options > label {
+            display: inline-flex; width: auto; margin: 0; gap: 4px;
+            align-items: center; white-space: nowrap;
+        }
+        #func-tab-config .nr-ts-lint-options input[type="checkbox"] {
+            width: auto; margin: 0;
+        }
         .func-tabs-row {
             margin-bottom: 0;
         }
@@ -118,8 +131,10 @@
 
             <div class="form-row">
                 <label for="node-input-lintEnabled"><i class="fa fa-check-square-o"></i> ESLint</label>
-                <input type="checkbox" id="node-input-lintEnabled" style="display:inline-block; width:auto; vertical-align:top;">
-                <label for="node-input-lintEnabled" style="width:70%;">Enable ESLint (editor only)</label>
+                <div class="nr-ts-lint-options">
+                    <label for="node-input-lintEnabled"><input type="checkbox" id="node-input-lintEnabled">Enable ESLint (editor only)</label>
+                    <label for="node-input-lintShowIcons"><input type="checkbox" id="node-input-lintShowIcons" checked>Show ESLint icons</label>
+                </div>
                 <details style="margin-top:8px;">
                     <summary style="cursor:pointer;">Lint rule severity</summary>
                     <div id="node-ts-lint-rules" style="max-height:230px; overflow-y:auto; padding:4px 8px;"></div>

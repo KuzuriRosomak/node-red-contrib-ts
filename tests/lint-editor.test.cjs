@@ -60,7 +60,15 @@ function fixture() {
         return model;
     }
     function flush() { for (const [id, fn] of [...timers]) { if (timers.delete(id)) fn(); } }
-    function attach(owner, model, suffix = 'editor') { module.exports.attachLintEditor(owner, { type: 'monaco', getModel: () => model }, 'node/' + suffix); }
+    function attach(owner, model, suffix = 'editor', glyphMargin = false) {
+        const options = { glyphMargin }, disposal = new Set();
+        const editor = { type: 'monaco', getModel: () => model, getRawOptions: () => ({ ...options }),
+            updateOptions: value => Object.assign(options, value),
+            onDidDispose(fn) { disposal.add(fn); return { dispose() { disposal.delete(fn); } }; },
+            dispose() { [...disposal].forEach(fn => fn()); } };
+        module.exports.attachLintEditor(owner, editor, 'node/' + suffix);
+        return editor;
+    }
     return { ...module.exports, $, requests, flush, makeModel, attach, markers: (model, owner = OWNER) => markers.get(model)?.get(owner), setMarkers: monaco.editor.setModelMarkers };
 }
 function diagnostic(ruleId, severity) { return { ruleId, severity, message: 'Test diagnostic', line: 1, column: 1, endLine: 1, endColumn: 4 }; }
@@ -141,4 +149,57 @@ test('typed requests include current context, recheck after declaration/compiler
     assert.equal(JSON.parse(f.requests[2].options.data).context.strict, false);
     f.requests[1].resolve([diagnostic('no-var', 'error')]); assert.deepEqual(code.decorations(), []);
     f.endLintSession(owner); assert.deepEqual(code.decorations(), []); assert.equal(declaration.listeners(), 0);
+});
+
+test('icon preference is default on for legacy nodes, toggles without re-linting, preserves diagnostic markers and margin', () => {
+    const f = fixture(), owner = { lintEnabled: true }, model = f.makeModel(), stop = f.makeModel();
+    f.prepareLintSession(owner);
+    const mainEditor = f.attach(owner, model), stopEditor = f.attach(owner, stop, 'finalizeEditor', true);
+    const icons = f.$('#node-input-lintShowIcons');
+    assert.equal(icons.prop('checked'), true);
+    assert.equal(mainEditor.getRawOptions().glyphMargin, true);
+    f.flush(); assert.equal(f.requests.length, 2);
+    f.setMarkers(model, 'typescript', [{ code: 'TS2322' }]);
+    const otherDecorations = model.deltaDecorations([], [{ options: { glyphMarginClassName: 'some-other-icon' } }]);
+    f.requests[0].resolve([diagnostic('prefer-const', 'warning')]);
+    f.requests[1].resolve([diagnostic('no-var', 'error')]);
+    assert.equal(model.decorations().length, 2); assert.equal(stop.decorations().length, 1);
+    const previousMarkers = f.markers(model), previousStopMarkers = f.markers(stop);
+    const previousStatus = f.$('#node-ts-lint-status').text();
+    icons.prop('checked', false).trigger('change'); f.flush();
+    assert.equal(f.requests.length, 2); assert.strictEqual(f.markers(model), previousMarkers); assert.strictEqual(f.markers(stop), previousStopMarkers);
+    assert.equal(f.$('#node-ts-lint-status').text(), previousStatus);
+    assert.deepEqual(model.decorations().map(d => d.options.glyphMarginClassName), ['some-other-icon']); assert.deepEqual(stop.decorations(), []);
+    assert.deepEqual(f.markers(model, 'typescript'), [{ code: 'TS2322' }]);
+    assert.equal(mainEditor.getRawOptions().glyphMargin, false); assert.equal(stopEditor.getRawOptions().glyphMargin, true);
+    icons.prop('checked', true).trigger('change'); f.flush();
+    assert.equal(f.requests.length, 2); assert.equal(model.decorations().length, 2); assert.equal(stop.decorations().length, 1);
+    assert.equal(mainEditor.getRawOptions().glyphMargin, true);
+    f.endLintSession(owner);
+    assert.equal(mainEditor.getRawOptions().glyphMargin, false); assert.equal(stopEditor.getRawOptions().glyphMargin, true);
+    assert.deepEqual(model.decorations().map(d => d.options.glyphMarginClassName), ['some-other-icon']);
+    model.deltaDecorations(otherDecorations, []);
+});
+
+test('saved icon preference off and in-flight typed reply respect current preference; ESLint remains independent', () => {
+    const f = fixture(), owner = { lintEnabled: true, lintShowIcons: false, lintRules: { '@typescript-eslint/no-floating-promises': 'error' } }, model = f.makeModel('Promise.resolve(1);');
+    f.prepareLintSession(owner); const editor = f.attach(owner, model); f.flush();
+    const icons = f.$('#node-input-lintShowIcons'); assert.equal(icons.prop('checked'), false);
+    assert.equal(editor.getRawOptions().glyphMargin, false);
+    assert.equal(f.requests.length, 1);
+    f.requests[0].resolve([diagnostic('@typescript-eslint/no-floating-promises', 'error')]);
+    assert.equal(f.markers(model).length, 1); assert.deepEqual(model.decorations(), []);
+    icons.prop('checked', true).trigger('change'); f.flush(); assert.equal(f.requests.length, 1); assert.equal(model.decorations().length, 1);
+    model.change('Promise.resolve(2);'); f.flush(); assert.equal(f.requests.length, 2);
+    icons.prop('checked', false).trigger('change'); f.flush(); assert.equal(f.requests.length, 2); assert.equal(f.requests[1].aborted, false);
+    f.requests[1].resolve([diagnostic('@typescript-eslint/no-floating-promises', 'error')]);
+    assert.equal(f.markers(model).length, 1); assert.deepEqual(model.decorations(), []);
+    f.$('#node-input-lintEnabled').prop('checked', false).trigger('change'); f.flush();
+    assert.deepEqual(f.markers(model), []); assert.deepEqual(model.decorations(), []);
+    assert.equal(icons.prop('checked'), false);
+    f.$('#node-input-lintEnabled').prop('checked', true).trigger('change'); f.flush();
+    assert.equal(f.requests.length, 3);
+    f.requests[2].resolve([diagnostic('@typescript-eslint/no-floating-promises', 'error')]);
+    assert.equal(f.markers(model).length, 1); assert.deepEqual(model.decorations(), []);
+    f.endLintSession(owner); assert.equal(model.listeners(), 0);
 });

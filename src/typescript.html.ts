@@ -878,6 +878,7 @@ RED.nodes.registerType("typescript", {
         strictMode: { value: false },
         compilerOverrides: { value: "{}" },
         lintEnabled: { value: false },
+        lintShowIcons: { value: true },
         lintRules: { value: "{}" },
         updated: { value: 0 },
         declare: { value: "" },

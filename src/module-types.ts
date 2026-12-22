@@ -57,7 +57,7 @@ function isDeclaration(file: string): boolean {
 }
 
 // No URLs, absolute/relative paths, package versions, or traversal segments.
-function isModuleName(value: unknown): value is string {
+export function isModuleName(value: unknown): value is string {
     if (typeof value !== "string" || value.length > 200) return false;
     if (isBuiltin(value)) return true;
     if (!/^(?:@[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)*$/.test(value)) return false;
@@ -348,4 +348,31 @@ export function registerModuleTypes(RED: any): void {
                 res.status(422).json({ error: "Cannot resolve declarations within local package and resource limits" });
             }
         });
+}
+
+// The typed lint worker uses the same restricted package graph. It never
+// accepts file paths or a user-supplied TypeScript project configuration.
+export function getLintModuleTypes(settings: any, names: string[]): Bundle {
+    if (!names.length) return { files: {}, modules: [], typescriptVersion: ts.version };
+    if (names.length > MAX_MODULES || !names.every(isModuleName)) throw new Error("Invalid modules");
+    const permitted = names.filter(name => isBuiltin(name) || (settings.functionExternalModules !== false && policyAllows(name, settings)));
+    const denied = names.filter(name => !permitted.includes(name)).map(module => ({ module, status: "unavailable" as const }));
+    const builtin = permitted.filter(isBuiltin).map(module => ({ module, status: "builtin" as const }));
+    const packages = permitted.filter(name => !isBuiltin(name));
+    if (!packages.length) return { files: {}, modules: [...builtin, ...denied], typescriptVersion: ts.version };
+    if (typeof settings.userDir !== "string") throw new Error("No user directory");
+    const bundle = collect(settings.userDir, packages, moduleRoots(settings.userDir)).bundle;
+    return { ...bundle, modules: [...bundle.modules, ...builtin, ...denied] };
+}
+
+// Node declarations come from the pinned optional dependency, not from an
+// arbitrary user path. Restrict its graph to its actual node_modules root.
+export function getLintNodeTypes(): Bundle {
+    const manifest = require.resolve("@types/node/package.json");
+    // npm may omit an optional dependency and Node may then resolve a global
+    // version through NODE_PATH. Do not silently substitute another major.
+    if (JSON.parse(fs.readFileSync(manifest, "utf8")).version !== "24.3.0") throw new Error("Pinned Node declarations unavailable");
+    const root = path.dirname(path.dirname(path.dirname(manifest)));
+    const real = fs.realpathSync(root);
+    return collect(path.dirname(root), ["@types/node"], [{ path: root, real }]).bundle;
 }

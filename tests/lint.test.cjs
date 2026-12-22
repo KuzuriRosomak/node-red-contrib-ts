@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const register = require("../dist/typescript.js");
 
-function fixture(reg = register) {
+function fixture(reg = register, settings = {}) {
     let handler, permission, endpoint;
     reg({
         httpAdmin: {
@@ -10,7 +10,7 @@ function fixture(reg = register) {
             post(route, auth, callback) { endpoint = route; permission = auth.permission; handler = callback; }
         },
         auth: { needsPermission(value) { return Object.assign(() => {}, { permission: value }); } },
-        nodes: { registerType() {} }
+        nodes: { registerType() {} }, settings
     });
     async function request(body) {
         let status = 200, result, cache;
@@ -133,4 +133,80 @@ test("optional missing ESLint returns an advisory error rather than breaking reg
         if (old) require.cache[entry] = old;
         else delete require.cache[entry];
     }
+});
+
+const typedRules = { "@typescript-eslint/no-floating-promises": "error", "@typescript-eslint/await-thenable": "warning" };
+const typedContext = (libs = [], declare = "", overrides = {}) => ({ libs, declare, strict: true, overrides });
+
+test("typed worker distinguishes Promise calls, custom declarations, native aliases and non-thenables", async () => {
+    const f = fixture();
+    const { status, result } = await f.request({ kind: "function", rules: typedRules,
+        context: typedContext([{ var: "fs", module: "node:fs/promises" }], "declare const service: { save(): Promise<number> };"),
+        code: 'Promise.resolve(1);\nawait Promise.resolve(2);\nfs.readFile("sample");\nservice.save();\nawait 3;\nvoid Promise.resolve(3);\nPromise.resolve(1).catch(() => {});\nreturn msg;' });
+    assert.equal(status, 200);
+    assert.deepEqual(result.typed, { status: "complete", missing: [] });
+    assert.deepEqual(result.diagnostics.map(d => [d.ruleId, d.line, d.severity]), [
+        ["@typescript-eslint/no-floating-promises", 1, "error"], ["@typescript-eslint/no-floating-promises", 3, "error"],
+        ["@typescript-eslint/no-floating-promises", 4, "error"], ["@typescript-eslint/await-thenable", 5, "warning"]
+    ]);
+});
+
+test("typed worker resolves local and NODE_PATH packages without executing package JS, honours deny policy", async () => {
+    const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nr-ts-typed-'));
+    const external = path.join(root, 'external', 'node_modules');
+    const previous = process.env.NODE_PATH;
+    const createPackage = (parent, name) => {
+        const p = path.join(parent, name); fs.mkdirSync(p, { recursive: true });
+        fs.writeFileSync(path.join(p, 'package.json'), JSON.stringify({ name, version: '1.0.0', types: 'index.d.cts', main: 'index.cjs' }));
+        fs.writeFileSync(path.join(p, 'index.d.cts'), 'export declare function save(): Promise<number>;');
+        fs.writeFileSync(path.join(p, 'index.cjs'), 'throw new Error("must not execute");');
+    };
+    try {
+        createPackage(path.join(root, 'node_modules'), 'local-api'); createPackage(external, 'external-api');
+        process.env.NODE_PATH = external;
+        const context = typedContext([{ var: 'a', module: 'local-api' }, { var: 'b', module: 'external-api' }]);
+        const secret = path.join(root, 'outside.d.ts');
+        fs.writeFileSync(secret, 'declare function outside(): Promise<void>;');
+        context.declare = `/// <reference path=${JSON.stringify(secret)} />`;
+        const input = { context, kind: 'function', rules: typedRules, code: 'a.save();\nb.save();\nawait a.save();\noutside();\nreturn msg;' };
+        const result = await fixture(register, { userDir: root }).request(input);
+        assert.equal(result.status, 200); assert.equal(result.result.typed.status, 'complete');
+        assert.deepEqual(result.result.diagnostics.map(d => d.line), [1, 2]);
+        const denied = await fixture(register, { userDir: root, externalModules: { modules: { denyList: ['external-api'] } } }).request(input);
+        assert.equal(denied.status, 200); assert.equal(denied.result.typed.status, 'partial');
+        assert.deepEqual(denied.result.typed.missing, ['external-api']);
+        assert.deepEqual(denied.result.diagnostics.map(d => d.line), [1]);
+    } finally { if (previous === undefined) delete process.env.NODE_PATH; else process.env.NODE_PATH = previous; fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("typed lint context rejects paths, unknown compiler options and oversized declarations", async () => {
+    const f = fixture();
+    for (const context of [typedContext([{ var: 'api', module: '../secret' }]), typedContext([], '', { paths: true }), typedContext([], ' '.repeat(65537)), typedContext([{ var: 'a; process.exit()', module: 'zod' }])]) {
+        const reply = await f.request({ kind: 'function', code: 'return msg;', rules: typedRules, context });
+        assert.equal(reply.status, 400);
+    }
+});
+
+test("typed worker respects strictNullChecks and custom declarations; inline disable cannot bypass policy", async () => {
+    const f = fixture();
+    const context = typedContext([], 'declare const maybe: Promise<number> | undefined;');
+    const code = '/* eslint-disable @typescript-eslint/no-floating-promises */\nPromise.resolve(1);\nawait maybe;';
+    const result = await f.request({ code, kind: 'initialize', rules: typedRules, context });
+    assert.equal(result.status, 200);
+    assert.ok(result.result.diagnostics.some(d => d.line === 2 && d.ruleId === '@typescript-eslint/no-floating-promises'));
+    assert.equal(result.result.diagnostics.some(d => d.line === 3), false);
+});
+
+test('missing typed worker falls back to syntax diagnostics with explicit status', async () => {
+    const fs = require('node:fs'), path = require('node:path');
+    const folder = fs.mkdtempSync(path.join(__dirname, '../dist/no-worker-'));
+    try {
+        const entry = path.join(folder, 'typescript.js');
+        fs.copyFileSync(require.resolve('../dist/typescript.js'), entry);
+        const r = await fixture(require(entry)).request({ kind: 'function', rules: typedRules, code: 'let x: any = 1;\nPromise.resolve(x);' });
+        assert.equal(r.status, 200); assert.equal(r.result.typed.status, 'unavailable');
+        assert.deepEqual(r.result.diagnostics.map(d => d.ruleId).sort(), ['@typescript-eslint/no-explicit-any', 'prefer-const']);
+        delete require.cache[entry];
+    } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });

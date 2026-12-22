@@ -8,11 +8,18 @@ export const LINT_DEFAULT_RULES = {
     "no-var": "warning",
     "eqeqeq": "warning",
     "no-debugger": "warning",
-    "@typescript-eslint/no-non-null-assertion": "hint"
+    "@typescript-eslint/no-non-null-assertion": "hint",
+    "@typescript-eslint/no-floating-promises": "off",
+    "@typescript-eslint/await-thenable": "off"
 } as const satisfies Record<string, LintSeverity>;
 export type LintRuleId = keyof typeof LINT_DEFAULT_RULES;
 export type LintRules = Record<LintRuleId, LintSeverity>;
 export const LINT_RULE_IDS = Object.keys(LINT_DEFAULT_RULES) as LintRuleId[];
+export const TYPED_RULE_IDS: readonly LintRuleId[] = ["@typescript-eslint/no-floating-promises", "@typescript-eslint/await-thenable"];
+export const LINT_COMPILER_KEYS = ["noImplicitAny", "strictNullChecks", "strictPropertyInitialization", "noImplicitThis", "strictFunctionTypes", "strictBindCallApply", "useUnknownInCatchVariables", "strictBuiltinIteratorReturn", "alwaysStrict", "noImplicitReturns", "noUncheckedIndexedAccess", "exactOptionalPropertyTypes", "noUnusedLocals", "noUnusedParameters", "noFallthroughCasesInSwitch", "noImplicitOverride"] as const;
+export type LintContext = { libs: { var: string; module: string }[]; declare: string; strict: boolean; overrides: Record<string, boolean> };
+export const EMPTY_LINT_CONTEXT: LintContext = { libs: [], declare: "", strict: false, overrides: {} };
+export function typedRulesEnabled(rules: LintRules): boolean { return TYPED_RULE_IDS.some(id => rules[id] !== "off"); }
 export const LINT_MAX_SOURCE_LENGTH = 64 * 1024;
 export const LINT_MAX_DIAGNOSTICS = 200;
 

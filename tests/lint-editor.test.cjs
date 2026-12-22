@@ -43,7 +43,7 @@ function fixture() {
         assert.equal(delay, 600); timers.set(++nextTimer, fn); return nextTimer;
     }, id => timers.delete(id));
     function makeModel(value = 'let value: any = 1;') {
-        let version = 1, disposed = false;
+        let version = 1, disposed = false, nextDecoration = 0; const decorations = new Map();
         const changes = new Set(), disposal = new Set();
         function subscribe(set, fn) { set.add(fn); return { dispose() { set.delete(fn); } }; }
         const model = {
@@ -53,7 +53,9 @@ function fixture() {
             onDidChangeContent: fn => subscribe(changes, fn), onWillDispose: fn => subscribe(disposal, fn),
             change(newValue) { value = newValue; version++; [...changes].forEach(fn => fn()); },
             dispose() { [...disposal].forEach(fn => fn()); disposed = true; },
-            listeners: () => changes.size + disposal.size
+            listeners: () => changes.size + disposal.size,
+            deltaDecorations(old, next) { old.forEach(id => decorations.delete(id)); return next.map(d => { const id = 'dec-' + ++nextDecoration; decorations.set(id, d); return id; }); },
+            decorations: () => [...decorations.values()]
         };
         return model;
     }
@@ -80,8 +82,9 @@ test('editor is opt-in; all four displayed severities and original rule codes ar
         [2, 'ESLint · Information', 'no-var'], [1, 'ESLint · Hint', '@typescript-eslint/no-non-null-assertion']
     ]);
     assert.equal(f.$('#node-ts-lint-status').text(), 'ESLint: 4 diagnostics.');
+    assert.equal(model.decorations().length, 1); assert.match(model.decorations()[0].options.glyphMarginClassName, /nr-ts-lint-error/);
     f.$('#node-input-lintEnabled').prop('checked', false).trigger('change'); f.flush();
-    assert.deepEqual(f.markers(model), []); assert.deepEqual(f.markers(model, 'typescript'), [{ code: 'TS2322' }]);
+    assert.deepEqual(f.markers(model), []); assert.deepEqual(model.decorations(), []); assert.deepEqual(f.markers(model, 'typescript'), [{ code: 'TS2322' }]);
     f.endLintSession(owner); assert.equal(model.listeners(), 0);
 });
 
@@ -107,12 +110,35 @@ test('only executable tabs are linted, disposal cancels requests, rule updates r
     const f = fixture(), owner = { lintEnabled: true }, init = f.makeModel(), stop = f.makeModel(), declarations = f.makeModel();
     f.prepareLintSession(owner); f.attach(owner, init, 'initEditor'); f.attach(owner, stop, 'finalizeEditor'); f.attach(owner, declarations, 'declareEditor'); f.flush();
     assert.deepEqual(f.requests.map(r => JSON.parse(r.options.data).kind), ['initialize', 'finalize']);
-    assert.equal(declarations.listeners(), 0);
+    assert.equal(declarations.listeners(), 2);
     init.dispose(); assert.equal(f.requests[0].aborted, true); assert.equal(init.listeners(), 0);
     f.requests[1].reject(503); assert.match(f.$('#node-ts-lint-status').text(), /unavailable/);
     f.$('#node-ts-lint-rule-0').val('off').trigger('change'); f.flush();
     assert.equal(JSON.parse(f.requests[2].options.data).rules['@typescript-eslint/no-explicit-any'], 'off');
     f.$('#node-ts-lint-reset').trigger('click'); f.flush();
     assert.equal(JSON.parse(f.requests[3].options.data).rules['@typescript-eslint/no-explicit-any'], 'error');
-    f.endLintSession(owner); assert.equal(stop.listeners(), 0);
+    f.endLintSession(owner); assert.equal(stop.listeners(), 0); assert.equal(declarations.listeners(), 0);
+});
+
+test('typed requests include current context, recheck after declaration/compiler changes and clean all glyphs', () => {
+    const f = fixture(), owner = { lintEnabled: true, lintRules: { '@typescript-eslint/no-floating-promises': 'error' } }, code = f.makeModel('someApi();\nawait 1;\nlet value = 2;\nvalue!;'), declaration = f.makeModel('declare function someApi(): Promise<void>;');
+    let strict = true;
+    f.prepareLintSession(owner, () => ({ libs: [], declare: declaration.getValue(), strict, overrides: {} }));
+    f.attach(owner, code); f.attach(owner, declaration, 'declareEditor'); f.flush();
+    assert.equal(f.requests.length, 1);
+    assert.equal(JSON.parse(f.requests[0].options.data).context.declare, declaration.getValue());
+    f.requests[0].resolve([
+        diagnostic('@typescript-eslint/no-floating-promises', 'error'),
+        { ...diagnostic('@typescript-eslint/await-thenable', 'warning'), line: 2, endLine: 2 },
+        { ...diagnostic('prefer-const', 'info'), line: 3, endLine: 3 },
+        { ...diagnostic('@typescript-eslint/no-non-null-assertion', 'hint'), line: 4, endLine: 4 }
+    ]);
+    assert.deepEqual(code.decorations().map(d => d.options.glyphMarginClassName.split(' ').pop()), ['nr-ts-lint-error', 'nr-ts-lint-warning', 'nr-ts-lint-info', 'nr-ts-lint-hint']);
+    declaration.change('declare function someApi(): void;'); f.flush();
+    assert.equal(f.requests.length, 2); assert.deepEqual(code.decorations(), []);
+    strict = false; f.refreshLintContext(owner); f.flush();
+    assert.equal(f.requests[1].aborted, true);
+    assert.equal(JSON.parse(f.requests[2].options.data).context.strict, false);
+    f.requests[1].resolve([diagnostic('no-var', 'error')]); assert.deepEqual(code.decorations(), []);
+    f.endLintSession(owner); assert.deepEqual(code.decorations(), []); assert.equal(declaration.listeners(), 0);
 });

@@ -1,4 +1,4 @@
-import { attachLintEditor, endLintSession, prepareLintSession } from "./lint-editor";
+import { attachLintEditor, endLintSession, prepareLintSession, refreshLintContext } from "./lint-editor";
 
 declare const RED: any;
 declare const window: typeof globalThis & {
@@ -304,6 +304,13 @@ function prepareCompilerOverrides(owner: any) {
     refreshCompilerOverrideControls();
 }
 
+function readLintContext(owner: any) {
+    let libs = owner.libs ?? [];
+    try { libs = getLibsList(); } catch { /* Module list is not ready yet. */ }
+    return { libs, declare: owner.declareEditor?.getValue() ?? owner.declare ?? "",
+        strict: $("#node-input-strictMode").prop("checked") === true, overrides: readCompilerOverrides() };
+}
+
 function applyTsCompilerOptions() {
     const monaco = window.monaco;
     const tsLanguage = monaco?.typescript ?? monaco?.languages?.typescript;
@@ -349,6 +356,7 @@ function applyTsCompilerOptions() {
     if (JSON.stringify(currentOptions) !== JSON.stringify(options)) {
         tsConfig.setCompilerOptions(options);
     }
+    refreshLintContext(window.currentNodeInstance);
 }
 
 function restoreTsCompilerOptions(owner: any) {
@@ -933,7 +941,7 @@ RED.nodes.registerType("typescript", {
         beginTypeSession(this);
         $("#node-input-strictMode").prop("checked", this.strictMode === true);
         prepareCompilerOverrides(this);
-        prepareLintSession(this);
+        prepareLintSession(this, () => readLintContext(that));
 
         var tabs = RED.tabs.create({
             id: "func-tabs",
@@ -1225,6 +1233,7 @@ RED.nodes.registerType("typescript", {
             $("#node-ts-module-types-refresh").on("click", (event: any) => {
                 event.preventDefault();
                 refreshNpmTypes(getLibsList(), true);
+                refreshLintContext(that, true);
             });
             scheduleModuleTypes(that);
 

@@ -1,5 +1,14 @@
 <script type="text/html" data-template-name="typescript">
     <style>
+        .monaco-editor .nr-ts-lint-glyph::before {
+            font-family: FontAwesome; font-size: 13px;
+            display: flex; align-items: center; justify-content: center; height: 100%;
+        }
+        .monaco-editor .nr-ts-lint-error::before { content: "\f057"; color: var(--vscode-editorError-foreground, #f14c4c); }
+        .monaco-editor .nr-ts-lint-warning::before { content: "\f071"; color: var(--vscode-editorWarning-foreground, #cca700); }
+        .monaco-editor .nr-ts-lint-info::before { content: "\f05a"; color: var(--vscode-editorInfo-foreground, #3794ff); }
+        .monaco-editor .nr-ts-lint-hint::before { content: "\f0eb"; color: var(--vscode-editorHint-foreground, #a0a0a0); }
+
         .func-tabs-row {
             margin-bottom: 0;
         }

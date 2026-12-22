@@ -39,3 +39,40 @@ After installing and restarting Node-RED, export a disposable test node. Do not 
 Automated endpoint tests and mocked editor-controller lifecycle tests exercise these features locally. Exact visual formatting, real Monaco integration, and Home Assistant deployment behavior require manual verification. Do not treat the mock tests as a completed Home Assistant test run.
 
 References: https://eslint.org/docs/latest/integrate/nodejs-api ; https://eslint.org/docs/latest/use/configure/rules ; https://typescript-eslint.io/users/dependency-versions/ .
+
+## Revision 11: type-aware rules and gutter icons
+
+Two opt-in rules are available under **Type-aware rules (optional)**, both Off by default to preserve Rev10 settings:
+
+| Rule | Purpose |
+| --- | --- |
+| `@typescript-eslint/no-floating-promises` | Detect unhandled Promise-valued expressions. |
+| `@typescript-eslint/await-thenable` | Detect awaiting a value that is not awaitable. |
+
+ESLint diagnostics now also have a Font Awesome glyph in the editor gutter (error, warning, information, hint). The highest severity wins when several findings start on the same line. Its tooltip lists severity and original rule ID, while Monaco retains its native diagnostic hover and underline. Disabling linting or closing an editor removes only the plugin's markers and decorations and restores the original glyph margin setting.
+
+When either typed rule is enabled, a backend TypeScript 6.0.3 Program is built from an in-memory async wrapper, a bounded declaration graph for configured module aliases, custom Declare text, fixed Node-RED-shaped globals, TypeScript standard ES2022/DOM libraries and pinned optional @types/node 24.3.0. Compiler Strict Mode and the editor's supported boolean overrides are forwarded; the virtual host cannot read arbitrary files or load tsconfig, project plugins or executable package JS. Local and NODE_PATH resolution use the existing declaration graph restrictions and configured external-module policy. Unknown or missing declarations are reported as partial typed analysis; `any` may prevent the rules from identifying a Promise. The built-in Node-RED global definitions are deliberately minimal, not a full clone of Monaco's. Native Node typings may differ from the Node-RED client. TypeScript semantic diagnostics remain editor-only.
+
+Typed linting runs in a separate worker thread (one active per registered endpoint, bounded pending requests, 192 MiB old-generation limit, 8.5 s execution budget); a worker failure falls back to syntax-only analysis and explicitly reports typed lint unavailable. Worker cancellation is not immediate for active HTTP requests; stale browser results are discarded. Typed analysis is more CPU/memory intensive than syntax-only and may be slower on Home Assistant. The client timeout for typed checks is 25 s. No rule auto-fixes, deployment enforcement or SonarJS are included. `void` explicitly suppresses the default no-floating-promises rule but does not handle a Promise rejection; prefer await or a rejection handler.
+
+### T26 manual test
+
+1. Install Rev11 and restart Node-RED. Open a test node; check the two new rules default to Off and earlier ESLint rules still work. Check gutter glyphs for each severity using the T25 snippet; multiple findings on one line produce only the highest-severity glyph. Toggle lint off and compare the markers/gutter.
+2. In Setup select Error for `no-floating-promises` and Warning for `await-thenable`. In On Message enter the following (do not deploy the deliberate unhandled calls):
+
+   ```ts
+   async function load(): Promise<number> { return 15; }
+   load();
+   await load();
+   await 15;
+   load().catch(e => node.warn(e));
+   msg.payload = 15;
+   return msg;
+   ```
+
+   Expect two typed diagnostics, one on `load()` and one on `await 15`. Wait for the worker result; Setup shows typed lint enabled. Verify that resetting the two rules to Off removes both typed diagnostics without affecting syntax rules.
+3. Configure `zod`, `lodash`, `signals`, `pathLib`, and enable the typed rules again. With a Zod object schema, `schema.parseAsync(...)` without await must report a floating Promise; `await schema.parse(...)` must report await-thenable. Verify a synchronous Lodash/Signals/path operation with no await remains unmarked. Add a custom declaration `declare function example(): Promise<number>;` in Declare and call `example();` in On Message; change its return type to `number`, check that typed diagnostic disappears. Test a builtin `node:fs/promises` alias without actually executing filesystem I/O.
+4. Check stale results while typing, enable/disable, all executable tabs, repeated modal opens/close, and switching between nodes. Verify prior TypeScript/module diagnostics remain intact and typed rules stay independent of execution.
+5. Run the successful T25 combined test with both typed rules enabled and both VM modes. Verify normal payload and no deployment block for ESLint-only findings.
+
+Local automated tests exercise the virtual worker, promise/non-Promise behavior, custom declarations, local and NODE_PATH package types, denied and unavailable packages, no access to arbitrary declaration files, worker fallback, separate icons, cleanup and context changes. Actual gutter rendering and responsiveness on Home Assistant still need manual verification.

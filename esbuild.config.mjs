@@ -10,7 +10,7 @@ const config = {
   target: 'node18',
   format: 'cjs',
   outdir: 'dist',
-  external: ['node-red', 'typescript', 'eslint', '@typescript-eslint/parser', '@typescript-eslint/eslint-plugin'],
+  external: ['node-red', 'typescript', 'eslint', '@typescript-eslint/parser', '@typescript-eslint/eslint-plugin', '@types/node/package.json'],
   sourcemap: false,
   minify: true,
   treeShaking: true,
@@ -25,7 +25,7 @@ const config = {
 
 const serverConfig = {
   ...config,
-  entryPoints: ["src/typescript.ts"],
+  entryPoints: ["src/typescript.ts", "src/lint-worker.ts"],
 };
 
 const clientConfig = {

@@ -26,6 +26,7 @@ This branch contains cumulative test revisions of node-red-contrib-ts 1.2.7. Rev
 | 8.2 (development) | Dependency hygiene: remove npm-run-all and its transitive dependencies, update the Node-RED utility declarations to eliminate the JSONata dependency, repair development watch scripts, and require dependency audits in CI. Runtime and editor source are unchanged. |
 | 9 (development) | Pin the server-side TypeScript compiler to 6.0.3, preserve expression-only transpilation, and add automated runtime lifecycle tests for both VM modes. Monaco's embedded compiler remains unchanged. |
 | 10 (development) | Opt-in syntax-based ESLint, five editor severity levels, independent markers, authenticated diagnostics endpoint and editor lifecycle tests. |
+| 11 (development) | Opt-in type-aware Promise/await lint rules, virtual TypeScript Program in a bounded worker, and severity glyphs. |
 
 ## Building and testing
 
@@ -70,13 +71,19 @@ During some editor openings the total extra-lib count was 125 instead of 124; th
 
 - 2026-12-22: build, TypeScript checking, 21 automated tests (11 earlier tests, seven ESLint endpoint tests and three mock editor tests), archive creation and generated editor JavaScript syntax check passed. Full and production npm audits reported zero known vulnerabilities. ESLint introduces optional dependencies; total lockfile audit dependency count increased from 51 to 146.
 - The published Node-RED 5.0.9 editor client filters getAnnotations() by the model language owner (or embedded markers); our separate ESLint marker owner is not included. The admin API parses JSON request bodies before the registered route. This is a source inspection, not a live Home Assistant integration test.
-- GitHub CI/ClamAV and manual Home Assistant T25.1–T25.5 remain pending. The VM label now explicitly describes a separate JavaScript context rather than implying a security sandbox; runtime VM behavior is unchanged.
+- GitHub CI run 51158363264 passed: 21/21 tests, zero known audit vulnerabilities, ClamAV 1.5.5 scanned 37 archive/extracted files with zero detections. Manual Home Assistant T25.1–T25.5 passed on 2026-12-22: all five levels, independent TS2322, all three executable tabs with async/await, 5/6 -> 0/0 -> 5/6 model/ESLint marker cleanup and restoration, and combined Zod/Lodash/Signals/path execution with ESLint enabled in both VM modes. Monaco intentionally draws native Hint markers on the first two characters. Native diagnostic hover did not show severity icons. The VM label describes a separate JavaScript context, not a security sandbox; runtime VM behavior unchanged.
+
+## Revision 11 local verification
+
+- 2026-12-22: build, TypeScript checking, 27 automated tests and both npm audits passed. The real Zod/Lodash/Signals/path probe using split module roots and strict overrides reported exactly the floating Zod parseAsync and unnecessary await on synchronous parse. Typed analysis ran in its worker; the probe completed in about 2.4 s locally.
+- The package contains the separate lint-worker.js entry; the generated editor JS parses. The pinned @types/node dependency is optional; if npm omits it and resolves an unrelated version through NODE_PATH instead, typed analysis explicitly reports missing Node.js declarations rather than silently using that version. No new lockfile package entries were added; two existing declaration packages moved from dev-only to dev/optional. A clean archive install with --omit=dev installed @types/node 24.3.0 and successfully ran both typed rules; the earlier offline install highlighted the optional-package omission case.
+- Gutter icons and typed rules were covered by mock controller tests; exact visual appearance and runtime performance on the Home Assistant installation remain unverified. GitHub CI/ClamAV and manual T26 are required before treating Rev11 as validated.
 
 ## Remaining work
 
 - Evaluate a future TypeScript 7 migration separately, once the new API and tooling ecosystem are compatible.
 - Do not make `@preact/signals-core` a mandatory dependency of the node; evaluate signals, computed values, effects, and cleanup in future flow services.
-- Manually verify revision 10 in Home Assistant: see [ESLint test plan](eslint.md). Future work includes type-aware rules (such as `@typescript-eslint/no-floating-promises`), additional presets, SonarJS (including licensing and duplicate diagnostics), and explicit safe code actions. Keep deployment enforcement opt-in and separate from transpilation.
+- Manually verify revision 11 in Home Assistant: see [ESLint test plan](eslint.md). Future work includes more type-aware rules, additional presets, SonarJS (including licensing and duplicate diagnostics), and explicit safe code actions. Keep deployment enforcement opt-in and separate from transpilation.
 - Shared type declarations and shared TypeScript modules.
 - Full semantic validation before deployment, including consistent compiler settings.
 - Automated regression tests and broader version compatibility.
